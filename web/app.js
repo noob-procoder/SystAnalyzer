@@ -1,0 +1,99 @@
+"use strict";
+const $ = (q, el=document) => el.querySelector(q);
+const esc = v => String(v ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const paths={
+ grid:'<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/>',
+ network:'<rect x="9" y="2" width="6" height="6" rx="1.5"/><rect x="2" y="16" width="6" height="6" rx="1.5"/><rect x="16" y="16" width="6" height="6" rx="1.5"/><path d="M12 8v4H5v4m7-4h7v4"/>',
+ layers:'<path d="m3 7 9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/>',box:'<path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10"/>',
+ shield:'<path d="m12 2 8 3v6c0 5-3 8-8 11-5-3-8-6-8-11V5z"/><path d="m8 12 3 3 5-6"/>',
+ drift:'<path d="M4 5h4c5 0 3 14 8 14h4m-4-4 4 4-4 3M4 19h4c2 0 3-3 4-6m2-6c1-1 2-2 4-2h2m-4-3 4 3-4 4"/>',
+ inbox:'<path d="m3 14 3-9h12l3 9v5H3zM3 14h5l2 3h4l2-3h5"/>',history:'<path d="M3 10a9 9 0 1 1 1 8M3 4v6h6m3-3v6l4 2"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>', sync:'<path d="M20 7a8 8 0 0 0-14-2L3 8m0-5v5h5m-4 9a8 8 0 0 0 14 2l3-3m0 5v-5h-5"/>',
+ map:'<path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15"/>',list:'<path d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1"/>',
+ check:'<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',pending:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 3"/>',
+ arrow:'<path d="M4 12h15m-5-5 5 5-5 5"/>',expand:'<path d="M14 3h7v7M21 3l-8 8M10 21H3v-7m0 7 8-8"/>',bell:'<path d="M5 17c2-2 2-4 2-8a5 5 0 1 1 10 0c0 4 0 6 2 8zM10 20a2 2 0 0 0 4 0"/>',
+ cloud:'<path d="M6 18a5 5 0 0 1-1-10 7 7 0 0 1 13-1 6 6 0 0 1 0 11z"/>',chev:'<path d="m9 5 7 7-7 7"/>',down:'<path d="m6 9 6 6 6-6"/>',
+ close:'<path d="m6 6 12 12M18 6 6 18"/>',gap:'<path d="m12 3 10 17H2zM12 9v4m0 3h.01"/>',file:'<path d="M5 2h9l5 5v15H5zM14 2v6h5M8 13h8m-8 4h6"/>',
+ dns:'<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>', route:'<circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h9a3 3 0 0 1 0 6H8a3 3 0 0 0 0 6h9"/>',
+ logs:'<path d="M4 4v16h17M8 15l4-5 3 2 5-7"/>', menu:'<path d="M3 6h18M3 12h18M3 18h18"/>',book:'<path d="M3 4h6l3 2 3-2h6v15h-6l-3 2-3-2H3zM12 6v15"/>',
+ upload:'<path d="M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'
+};
+const ic=k=>`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[k]||paths.box}</svg>`;
+const names={overview:"Overview",topology:"Network topology",units:"Deployment units",validation:"Validation findings",reviews:"Approval queue",planner:"Next-step planner",blueprint:"Blueprints",history:"Activity & sync"};
+const navIcons={overview:"grid",topology:"network",units:"layers",validation:"shield",reviews:"inbox",planner:"list",blueprint:"book",history:"history"};
+const titles={overview:"Infrastructure overview",...Object.fromEntries(Object.entries(names).filter(([k])=>k!=="overview"))};
+const descriptions={overview:"Deployment progress, network health, and team decisions in one view.",topology:"Inspect the relationships and observed state of your landing zone.",units:"Track deployment evidence, prerequisites, and ownership by unit.",validation:"Compare the published baseline with the latest inventory.",reviews:"Review proposed changes and their supporting evidence.",planner:"Plan changes, submit them for review, and record deployments.",blueprint:"Review target architecture and publish a versioned baseline.",history:"Trace workspace changes and inspect inventory snapshots."};
+let S=null, page="overview", search="", filter="All", mode="Diff overlay", modalRev=null, busy=false, mobile=false, toastTimer, lastData="";
+function color(s){return ({Aligned:"green",Verified:"green",Approved:"green",Drift:"amber",Gap:"red",Unexpected:"violet",Unknown:"",Deployed:"blue","Pending validation":"violet",Proposed:"blue",Rejected:"red",Blocked:"amber"})[s]||""}
+const pill=s=>`<span class="pill ${color(s)}">${esc(s)}</span>`;
+const initials=s=>s.split(" ").map(x=>x[0]).slice(0,2).join("");
+const date=s=>new Date(s).toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+function age(s){const m=Math.max(0,Math.floor((Date.now()-Date.parse(s))/60000));return m<1?"just now":m<60?`${m}m ago`:m<1440?`${Math.floor(m/60)}h ago`:`${Math.floor(m/1440)}d ago`}
+const button=(text,action,icon="",primary=false)=>`<button class="action ${primary?"primary":""}" data-do="${action}">${icon?ic(icon):""}${esc(text)}</button>`;
+const link=(label,page)=>`<a class="linkbtn" href="#${page}">${esc(label)} ${ic("arrow")}</a>`;
+const empty=s=>`<p class="empty">${esc(s)}</p>`;
+const canEdit=()=>["Engineer","Validator"].includes(S.role);
+const permitted=p=>p.version===S.view.version;
+const pending=()=>S.proposals.filter(p=>permitted(p)&&p.status==="Pending validation");
+const issues=()=>S.view.resources.filter(r=>r.status!=="Aligned");
+const unitStatus=u=>u.verified?"Verified":u.blocker||u.waiting.length?"Blocked":u.deployedAt?"Awaiting verification":"Planned";
+const rIcon=r=>({"Firewall":"shield","Private DNS zone":"dns","Virtual network":"network","Route table":"route","Workspace":"logs"}[r.type]||"box");
+const D=$("#dialog");
+function toast(msg){const box=$("#toast");box.textContent=msg;box.className="show";clearTimeout(toastTimer);toastTimer=setTimeout(()=>box.className="",3800)}
+async function api(path,body){const response=await fetch(path,body===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});const data=await response.json();if(!response.ok){const e=new Error(data.error||"Request failed.");e.status=response.status;throw e}return data}
+async function refresh(force=false){const next=await api("/api/state");const serialized=JSON.stringify(next);S=next;if(force||lastData!==serialized){lastData=serialized;render()}}
+function login(){S=null;$("#app").innerHTML=`<form id="login" class="login form"><img src="/mark.svg" width="42" alt=""><h1>Workspace sign-in</h1><label>Name<input required name="name" autocomplete="username"></label><label>Password<input required name="password" type="password" autocomplete="current-password"></label><p class="formerror"></p><button class="action primary">Sign in</button></form>`}
+function navigate(){page=location.hash.slice(1);if(!Object.hasOwn(names,page))page="overview";search="";filter="All";mobile=false;if(D.open)D.close();if(S)render()}
+function nav(k){return `<a href="#${k}" class="navitem ${page===k?"active":""}" ${page===k?'aria-current="page"':""}>${ic(navIcons[k])}${names[k]}${k==="reviews"&&pending().length?`<span class="badgecount">${pending().length}</span>`:""}</a>`}
+function render(){
+const b=S.baseline.data, top=page==="blueprint"&&canEdit()?button("Edit blueprint","draft","plus",true):page==="history"&&canEdit()?button("Sync inventory","sync","sync",true):page==="topology"||page==="validation"?canEdit()?button("Sync inventory","sync","sync",true):"":canEdit()?button("Propose step","propose","plus",true):"";
+$("#app").innerHTML=`<button aria-label="Close menu" class="mobilecover ${mobile?"on":""}" data-do="menu"></button><aside class="sidebar ${mobile?"open":""}"><div class="brand"><img src="/mark.svg" alt=""><div><strong>Atlas</strong><small>Infrastructure Tracker</small></div></div><nav aria-label="Workspace navigation"><div class="navgroup"><p class="navlabel">Workspace</p>${["overview","topology","units","validation"].map(nav).join("")}</div><div class="navgroup"><p class="navlabel">Governance</p>${["reviews","planner","blueprint","history"].map(nav).join("")}</div></nav><div class="sidebottom"><div class="sideproject"><span class="kicker">Current landing zone</span>${ic("cloud")} &nbsp; ${esc(b.name)}</div><button class="profile" data-do="profile"><span class="avatar">${esc(initials(S.actor))}</span><span><strong>${esc(S.actor)}</strong><small>${esc(S.role)}</small></span>${ic("down")}</button></div></aside><div class="shell"><header class="topbar"><div class="crumb"><button class="iconbtn mobile" data-do="menu" aria-label="Open menu">${ic("menu")}</button>${ic("layers")}<span class="crumbproject">Workspace</span><i>/</i><b>${esc(b.name)}</b></div><div class="topright">${S.demo?'<span class="sample">Local demo</span>':""}<span class="env"><i class="dot green"></i>${esc(b.environment)}</span><a class="iconbtn" aria-label="Workspace activity" href="#history">${ic("bell")}</a></div></header><main class="content" id="main"><div class="pagehead"><div><p class="kicker">Landing zone ${page==="overview"?"operations":"workspace"}</p><h1>${titles[page]}</h1><p class="subtitle">${descriptions[page]}</p></div><div class="actions">${page==="overview"&&canEdit()?button("Sync inventory","sync","sync"):""}${top}</div></div><div id="body"></div></main></div>`;
+renderBody();
+}
+function metric(label,value,desc,icon,tone,target){return `<button class="metric" data-do="go" data-id="${target}"><i class="tileicon ${tone}">${ic(icon)}</i><label>${label}</label><strong>${value}</strong><small>${esc(desc)}</small></button>`}
+const head=(title,sub="",right="")=>`<div class="cardhead"><div><h2>${title}</h2>${sub?`<p>${sub}</p>`:""}</div>${right}</div>`;
+function graphCard(full=false){
+const modes=full?`<div class="tabset">${["Desired","Observed","Diff overlay"].map(k=>`<button class="tab ${k===mode?"selected":""}" data-do="mode" data-id="${k}">${k}</button>`).join("")}</div>`:`<a href="#topology" class="iconbtn" aria-label="Open topology map">${ic("expand")}</a>`;
+return `<section class="card ${full?"fullgraph":""}">${head("Network topology","Resource relationships across the landing zone",modes)}<div class="graph"><div class="graphinner" id="graph"><span class="graphlabel">BASELINE V${S.view.version} &nbsp;/&nbsp; ${esc((full?mode:"Diff overlay").toUpperCase())}</span><canvas aria-hidden="true"></canvas></div></div><div class="cardfoot"><div class="legend">${(full&&mode==="Desired"?[["blue","Desired"]]:[["green","Aligned"],["amber","Drift"],["red","Gap"],["","Unknown"]]).map(([c,k])=>`<span><i class="dot ${c}"></i>${k}</span>`).join("")}</div><span>${S.view.resources.length} resources</span></div></section>`}
+function drawGraph(){
+const graph=$("#graph");if(!graph)return;
+const showMode=page==="topology"?mode:"Diff overlay", nodes=S.view.resources.filter(r=>showMode==="Observed"?r.observed:showMode==="Desired"?r.unit!==null:true);
+if(!nodes.length){graph.insertAdjacentHTML("beforeend",empty("No resources in this view."));return}
+const points={};const demoLayout={hub:[.4,.49],firewall:[.14,.24],dns:[.14,.76],spoke:[.65,.24],route:[.86,.52],logs:[.66,.78]};
+if(nodes.every(n=>Object.hasOwn(demoLayout,n.id)))nodes.forEach(n=>points[n.id]=demoLayout[n.id]);
+else{
+const positions=new Map(nodes.map(n=>[n.id,n]));function depth(n){return n.parent&&positions.has(n.parent)?1+depth(positions.get(n.parent)):0}
+const levels=[];nodes.forEach(n=>(levels[depth(n)]??=[]).push(n));graph.style.minWidth=Math.max(400,levels.length*150)+"px";graph.style.minHeight=Math.max(250,Math.max(...levels.map(l=>l.length))*74)+"px";
+levels.forEach((list,i)=>list.forEach((n,j)=>points[n.id]=[(i+.5)/levels.length,(j+.55)/(list.length+.1)]));
+}
+for(const n of nodes){const [x,y]=points[n.id];graph.insertAdjacentHTML("beforeend",`<button data-do="resource" data-id="${esc(n.id)}" aria-label="${esc(n.name)} · ${esc(n.status)}" class="graphnode ${n.parent?"":"root"}" style="left:${x*100}%;top:${y*100}%"><span class="nodecube ${showMode==="Desired"?"desired":n.status.toLowerCase()}">${ic(rIcon(n))}</span><span>${esc(n.name)}</span></button>`)}
+const c=$("canvas",graph);function lines(){if(!c.isConnected)return;const w=graph.clientWidth,h=graph.clientHeight,d=window.devicePixelRatio||1;c.width=w*d;c.height=h*d;c.style.width=w+"px";c.style.height=h+"px";const ctx=c.getContext("2d");ctx.scale(d,d);for(const n of nodes){
+const edges=[];
+if(showMode!=="Observed"&&n.parent)edges.push([n.parent,showMode==="Desired"?"#608fbd":n.actualParent===n.parent?"#568d9a":"#bc8880",showMode!=="Desired"&&n.actualParent!==n.parent]);
+if(showMode!=="Desired"&&n.actualParent&&(showMode==="Observed"||n.actualParent!==n.parent))edges.push([n.actualParent,"#67b3c8",false]);
+for(const [parent,stroke,dashed] of edges){
+if(!points[parent])continue;
+const [x,y]=points[n.id],[px,py]=points[parent];ctx.strokeStyle=stroke;ctx.lineWidth=1.5;ctx.setLineDash(dashed?[4,4]:[]);ctx.beginPath();ctx.moveTo(px*w,py*h-8);ctx.bezierCurveTo((px+x)*w/2,py*h-8,(px+x)*w/2,y*h-8,x*w,y*h-8);ctx.stroke()
+}}}
+if(window.graphObserver)window.graphObserver.disconnect();window.graphObserver=new ResizeObserver(lines);window.graphObserver.observe(graph);lines()
+}
+function findingsCard(){const list=issues();return `<section class="card findingscard">${head("Validation findings",`${list.length} open across this baseline`)}${list.slice(0,3).map(r=>`<button class="stackitem" data-do="resource" data-id="${esc(r.id)}"><span class="listicon ${color(r.status)}">${ic(r.status==="Drift"?"drift":"gap")}</span><span><strong>${esc(r.name)}</strong><small class="hint">${r.status==="Gap"?"Missing from inventory":r.status==="Unknown"?"Evidence unavailable":r.status==="Unexpected"?"Outside the published baseline":"Configuration mismatch"}</small></span><span class="end">${pill(r.status)}</span></button>`).join("")||empty("All observed resources match the baseline.")}<div class="cardfoot">${link("View all findings","validation")}<span>${S.view.coverage?.applicable?Math.round(100*S.view.coverage.conclusive/S.view.coverage.applicable)+"% evidence coverage":"No evidence"}</span></div></section>`}
+function unitTable(rows){return rows.length?`<div class="scroll"><table><thead><tr><th>Deployment unit</th><th>State</th><th>Aligned</th>${page==="units"?"<th>Owner</th><th>Prerequisites</th>":""}</tr></thead><tbody>${rows.map(u=>`<tr><td><button class="tablebtn" data-do="unit" data-id="${esc(u.id)}">${esc(u.name)}</button></td><td>${pill(unitStatus(u))}</td><td><span class="progress"><i style="width:${100*u.aligned/u.total}%"></i></span>${u.aligned}/${u.total}</td>${page==="units"?`<td>${esc(u.owner)}</td><td>${u.waiting.length?esc(u.waiting.join(", ")):"Ready"}</td>`:""}</tr>`).join("")}</tbody></table></div>`:empty("No deployment units match.")}
+function feed(rows){return `<div class="feed">${rows.map(e=>`<div class="feedrow"><span class="avatar">${esc(initials(e.actor))}</span><div><strong>${esc(e.action)}</strong><p class="hint">${esc(e.detail)}</p><small>${esc(e.actor)}</small></div><time title="${date(e.time)}">${age(e.time)}</time></div>`).join("")||empty("No activity recorded.")}</div>`}
+function dashboard(){
+const units=S.view.units, verified=units.filter(u=>u.verified).length;
+return `<div class="metrics">${metric("Deployment units",units.length,`${S.view.resources.length} baseline resources`,"layers","","units")}${metric("Verified completion",units.length?Math.round(100*verified/units.length)+"%":"—",`${verified} of ${units.length} units verified`,"check","green","units")}${metric("Open findings",issues().length,"Across the current inventory","drift","amber","validation")}${metric("Pending approvals",pending().length,"Awaiting validator review","inbox","violet","reviews")}</div><div class="dashboard">${graphCard()}${findingsCard()}<section class="card">${head("Deployment progress","Verification by deployment unit",link("View all","units"))}${unitTable(units.slice(0,6))}</section><section class="card activitycard">${head("Recent activity","Latest workspace changes")}${feed(S.events.slice(-3).reverse())}<div class="cardfoot">${link("Activity history","history")}</div></section></div>`
+}
+function filters(options,label="Search by name"){return `<div class="filters"><input type="search" aria-label="${label}" id="search" placeholder="${label}…" value="${esc(search)}">${options?`<select id="filter" aria-label="Filter by status">${["All",...options].map(x=>`<option ${x===filter?"selected":""}>${x}</option>`).join("")}</select>`:""}</div>`}
+function match(text,status){return text.toLowerCase().includes(search.toLowerCase())&&(filter==="All"||filter===status)}
+function resourcesTable(rows){return rows.length?`<div class="scroll"><table><thead><tr><th>Resource</th><th>Type</th><th>Scope</th><th>Comparison</th></tr></thead><tbody>${rows.map(r=>`<tr><td><button class="tablebtn" data-do="resource" data-id="${esc(r.id)}">${esc(r.name)}</button></td><td>${esc(r.type)}</td><td>${esc(r.scope)}</td><td>${pill(r.status)}</td></tr>`).join("")}</tbody></table></div>`:empty("No matching resources.")}
+function proposalsTable(rows){return rows.length?`<div class="scroll"><table><thead><tr><th>Proposed step</th><th>Author</th><th>Baseline</th><th>Workflow</th></tr></thead><tbody>${rows.map(p=>`<tr><td><button class="tablebtn" data-do="proposal" data-id="${p.id}">${esc(p.title)}</button></td><td>${esc(p.author)}</td><td>v${p.version}</td><td>${pill(p.status)}</td></tr>`).join("")}</tbody></table></div>`:empty("No matching steps.")}
+function renderBody(){const b=$("#body");if(!b)return;
+if(page==="overview")b.innerHTML=dashboard();
+else if(["topology","validation"].includes(page)){const isMap=page==="topology";b.innerHTML=(isMap?graphCard(true):"")+`<section class="card ${isMap?"space":""}">${head(isMap?"Resource inventory":"Drift and gaps",`Snapshot ${S.view.snapshot} · ${esc(date(S.view.observedAt))}`)}${filters(isMap?["Aligned","Drift","Gap","Unknown","Unexpected"]:["Drift","Gap","Unknown","Unexpected"],"Search resources")}${resourcesTable((isMap?S.view.resources:issues()).filter(r=>match(r.name+" "+r.scope,r.status)))}</section>`}
+else if(page==="units")b.innerHTML=`<section class="card">${head("Deployment tracker",`Baseline v${S.view.version} · ${S.view.units.length} units`)}${filters(["Verified","Planned","Awaiting verification","Blocked"],"Search units")}${unitTable(S.view.units.filter(u=>match(u.name,unitStatus(u))))}</section>`;
+else if(page==="reviews"||page==="planner"){const review=page==="reviews";b.innerHTML=`<section class="card">${head(review?"Awaiting a decision":"Engineering steps",review?"Select a step to inspect evidence and record a decision.":"Open a step to submit, revise, or record deployment.")}${filters(review?null:["Proposed","Pending validation","Approved","Rejected","Deployed"],"Search steps")}${proposalsTable((review?pending():S.proposals).slice().reverse().filter(p=>match(p.title,p.status)))}</section>`}
+else if(page==="blueprint")b.innerHTML=`<section class="card">${head(esc(S.baseline.data.name),`Published baseline v${S.view.version}`,button("View JSON","basejson","file"))}${resourcesTable(S.view.resources)}</section>${S.draft?`<section class="card space">${head("Blueprint awaiting review",`Draft by ${esc(S.draft.author)}`,button("Review draft","draftreview","book"))}</section>`:""}<section class="card space">${head("Version history")}${S.versions.slice().reverse().map(v=>`<button class="stackitem" data-do="history" data-id="${v.id},${S.view.snapshot}"><span class="listicon">${ic("book")}</span><span><strong>Baseline v${v.id}</strong><small>${esc(v.actor)} · ${date(v.time)}</small></span></button>`).join("")}</section>`;
+else if(page==="history")b.innerHTML=`<section class="card">${head("Inventory sync history","Open a snapshot to inspect its coverage and observed values.")}${S.snapshots.slice().reverse().map(s=>`<button class="stackitem" data-do="history" data-id="${S.view.version},${s.id}"><span class="listicon green">${ic("sync")}</span><span><strong>${esc(s.source)}</strong><small>Snapshot ${s.id} · ${date(s.observedAt)}</small></span></button>`).join("")}</section><section class="card space">${head("Audit trail")}${feed(S.events.slice().reverse())}</section>`;
+drawGraph();
+}

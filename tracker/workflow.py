@@ -1,0 +1,109 @@
+from base64 import b64decode
+from hashlib import sha256
+from pathlib import PurePath
+from .domain import blueprint, inventory, instant, now, project, require, string
+
+
+def change(s, cmd, body, actor, role):
+    t = now().isoformat()
+    base = s["versions"][-1]
+    snap = s["snapshots"][-1]
+    def permit(*roles):
+        require(role in roles, "Your workspace role cannot perform this action.", 403)
+    def note(action, detail, **refs):
+        s["events"].append(dict(id=len(s["events"])+1, time=t, actor=actor, action=action, detail=detail, **refs))
+    def unit_for(key):
+        unit = next((u for u in base["data"]["units"] if u["id"] == key), None)
+        require(unit, "Select a unit in the current baseline.")
+        return unit
+    if cmd == "draft":
+        permit("Engineer", "Validator")
+        data = blueprint(body.get("data"))
+        s["draft"] = dict(data=data, author=actor, time=t)
+        note("Blueprint drafted", data["name"])
+    elif cmd == "publish":
+        permit("Validator")
+        draft = s["draft"]
+        require(draft, "There is no draft to publish.")
+        require(draft["author"] != actor, "A different reviewer must publish this draft.", 403)
+        item = dict(id=base["id"]+1, data=draft["data"], actor=actor, time=t)
+        s["versions"].append(item)
+        s["draft"] = None
+        note("Baseline published", item["data"]["name"], version=item["id"])
+    elif cmd == "inventory":
+        permit("Engineer", "Validator")
+        data = inventory(body.get("data"))
+        require(instant(data["observedAt"]) > instant(snap["data"]["observedAt"]), "Use an observation newer than the current snapshot.", 409)
+        s["snapshots"].append(dict(id=snap["id"]+1, data=data))
+        note("Inventory synced", f"{data['source']} · {len(data['resources'])} resources", snapshot=snap["id"]+1, version=base["id"])
+    elif cmd == "propose":
+        permit("Engineer", "Validator")
+        unit = unit_for(body.get("unit"))
+        title = string(body.get("title"), "step title")
+        evidence = string(body.get("evidence"), "evidence or change description", 8000)
+        file_ref = None
+        if body.get("attachment"):
+            file = body["attachment"]
+            require(isinstance(file, dict), "Invalid attachment.")
+            name = PurePath(string(file.get("name"), "file name")).name
+            try:
+                content = b64decode(file.get("data", ""), validate=True)
+            except (ValueError, TypeError) as error:
+                raise ValueError("Invalid attachment encoding.") from error
+            require(0 < len(content) <= 512000, "Attachments must be between 1 byte and 500 KB.")
+            digest = sha256(content).hexdigest()
+            s["files"][digest] = file["data"]
+            file_ref = dict(name=name, digest=digest)
+        p = dict(id=len(s["proposals"])+1, unit=unit["id"], title=title, evidence=evidence, attachment=file_ref,
+                 status="Proposed", version=base["id"], snapshot=snap["id"], author=actor, created=t)
+        if body.get("revises"):
+            old = next((p for p in s["proposals"] if p["id"] == body["revises"]), None)
+            require(old and old["status"] == "Rejected" and old["unit"] == unit["id"], "Only a rejected step for this unit can be revised.")
+            p["revises"] = old["id"]
+        s["proposals"].append(p)
+        note("Step proposed", title, proposal=p["id"])
+    elif cmd in ("submit", "decide", "deploy"):
+        p = next((p for p in s["proposals"] if p["id"] == body.get("id")), None)
+        require(p, "Step not found.", 404)
+        require(p["version"] == base["id"], "Create a new proposal against the current baseline.", 409)
+        if cmd == "submit":
+            permit("Engineer", "Validator")
+            require(actor == p["author"] and p["status"] == "Proposed", "Only the author can submit a proposed step.", 409)
+            p.update(status="Pending validation", snapshot=snap["id"], submittedAt=t)
+            action = "Proposal submitted"
+        elif cmd == "decide":
+            permit("Validator")
+            require(actor != p["author"], "Independent review is required.", 403)
+            require(p["status"] == "Pending validation", "This step has already left the review queue.", 409)
+            decision = body.get("decision")
+            require(decision in ("Approved", "Rejected"), "Select an approval decision.")
+            if decision == "Approved":
+                unit = next(u for u in project(s)["units"] if u["id"] == p["unit"])
+                require(not unit["waiting"] and not unit["blocker"], "Resolve this unit's blocking prerequisites first.", 409)
+                require(not any(q["unit"] == p["unit"] and q["version"] == p["version"] and q["status"] == "Approved" for q in s["proposals"]), "Another approved rollout is open for this unit.", 409)
+            p.update(status=decision, reviewer=actor, rationale=string(body.get("rationale"), "review rationale", 2000),
+                     decisionAt=t, decisionSnapshot=snap["id"])
+            action = "Step " + decision.lower()
+        else:
+            permit("Engineer")
+            require(p["status"] == "Approved", "Deployment requires an approved step.", 409)
+            p.update(status="Deployed", delivery=string(body.get("delivery"), "deployment reference", 500), deployedAt=t)
+            action = "Deployment recorded"
+        note(action, p["title"], proposal=p["id"], version=p["version"], snapshot=snap["id"])
+    elif cmd in ("assign", "comment", "blocker"):
+        permit("Engineer", "Project manager", "Validator")
+        unit = unit_for(body.get("unit"))
+        if cmd == "assign":
+            value = string(body.get("owner"), "owner")
+            s["owners"][unit["id"]] = value
+        elif cmd == "comment":
+            value = string(body.get("text"), "comment", 3000)
+        else:
+            value = body.get("text", "")
+            require(isinstance(value, str) and len(value) <= 2000, "Invalid blocker.")
+            s["blockers"][unit["id"]] = value.strip()
+        note({"assign":"Owner assigned", "comment":"Comment added", "blocker":"Blocker updated"}[cmd],
+             unit["name"] + " · " + (value or "Cleared"), unit=unit["id"])
+    else:
+        require(False, "Unknown action.", 404)
+    s["rev"] += 1
