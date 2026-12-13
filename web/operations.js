@@ -51,7 +51,7 @@ function diagramGroups(items, group){
   }
   return groups;
 }
-function networkDiagram(resources, observations, mode){
+function networkDiagram(resources, observations, mode, changes){
   const byId=new Map(resources.map(r=>[r.id,r]));
   const byBinding=new Map(resources.map(r=>[r.binding.toLowerCase(),r]));
   const kind=r=>r?.binding.toLowerCase().split("/providers/").pop().split("/").filter((_,i)=>i%2===1).join("/");
@@ -69,7 +69,8 @@ function networkDiagram(resources, observations, mode){
     if(isSubnet(r))return byBinding.get(r.binding.toLowerCase().split("/subnets/")[0]);
   }
   function parent(r){
-    return mode==="Deployed"||!r.planned?observedParent(r):byId.get(r.parent);
+    if(mode==="Deployed"||!r.planned||changes&&!changes.has(r.id))return observedParent(r);
+    return byId.get(r.parent)||(changes?observedParent(r):undefined);
   }
   function enclosingNetwork(r){
     const visited=new Set([r.id]);
@@ -84,26 +85,32 @@ function networkDiagram(resources, observations, mode){
   }
   return {group,kind,isVnet,isSubnet,isFirewall,isMonitoring,isNetwork,isCompute,enclosingNetwork,subnet,observedParent};
 }
-function nodeStatus(r){
-  if(canvasMode==="Compare")return comparisonStatus(r);
-  if(canvasMode==="Planned")return r.stage;
+function nodeStatus(r,mode){
+  if(mode==="Compare")return comparisonStatus(r);
+  if(mode==="Planned")return r.stage;
   if(!r.fresh||r.coverage==="unreadable")return "Last known";
   return r.verified?"Verified":"Observed";
 }
-function atlasNode(r, header=false){
-  const state=nodeStatus(r),config=canvasMode==="Deployed"?r.actual:r.expected;
+function atlasNode(r, mode, header, change){
+  const observed=mode==="Deployed"||(change!==undefined&&r.observed);
+  const current=nodeStatus(r,observed?"Deployed":mode);
+  const state=change?.label||current;
+  const config=observed?r.actual:r.expected;
+  const layer=change?.layer||(observed?"existing":"desired");
   const prefixes=header&&(config?.["properties.addressSpace.addressPrefixes"]||config?.["properties.addressPrefixes"]||config?.["properties.addressPrefix"]);
   const address=Array.isArray(prefixes)?prefixes.join(", "):prefixes;
-  return `<button class="azure-node graphnode${header?" network-node":""}" data-state="${esc(state)}" data-do="inspect" data-id="${esc(r.id)}"><img alt="" src="${esc(azureIcon(r))}"><span><strong>${esc(r.name)}</strong><small>${address?esc(address)+" · ":""}${esc(state)}</small></span></button>`;
+  return `<button class="azure-node graphnode${header?" network-node":""}" data-state="${esc(state)}" data-layer="${layer}" data-observed="${r.observed}" data-map-target="${esc(r.id)}" data-do="inspect" data-id="${esc(r.id)}"><img alt="" src="${esc(azureIcon(r))}"><span><strong>${esc(r.name)}</strong><small>${address?esc(address)+" · ":""}${esc(state)}</small></span></button>`;
 }
-function architecture(rows){
-  const displayed=rows.filter(r=>canvasMode==="Planned"?r.planned:canvasMode==="Deployed"?r.observed:true);
+function architecture(rows, context){
+  const mode=context?.mode||canvasMode, changes=context?.changes;
+  const displayed=rows.filter(r=>changes?r.observed||changes.has(r.id):mode==="Planned"?r.planned:mode==="Deployed"?r.observed:true);
   const available=new Set(displayed.map(r=>r.id));
   const observations=new Map(S.inventory.data.resources.map(r=>[keyOf(r),r]));
-  const layout=networkDiagram(S.view.rollout,observations,canvasMode);
-  const header=(r,icon)=>available.has(r.id)?atlasNode(r,true):`<div class="network-context"><img src="/icons/${icon}" alt="">${esc(r.name)}</div>`;
+  const layout=networkDiagram(S.view.rollout,observations,mode,changes);
+  const node=(r,isHeader)=>atlasNode(r,mode,isHeader,changes?(changes.get(r.id)||{}):undefined);
+  const header=(r,icon)=>available.has(r.id)?node(r,true):`<div class="network-context"><img src="/icons/${icon}" alt="">${esc(r.name)}</div>`;
   const rgLabel=name=>`<div class="rg-name"><img src="/icons/10007" alt="">${esc(name)}</div>`;
-  const tileRow=items=>`<div class="architecture-icons">${items.map(r=>atlasNode(r)).join("")}</div>`;
+  const tileRow=items=>`<div class="architecture-icons">${items.map(r=>node(r,false)).join("")}</div>`;
   const subnetBox=(r,items)=>`<section class="subnet-zone" data-area="${esc(r.id)}">${header(r,"02742")}${items.length?tileRow(items):""}</section>`;
   function services(title,items,band){
     if(!items.length)return "";
@@ -142,19 +149,23 @@ function architecture(rows){
       <div class="spoke-column">${spokes.length?`<div class="spoke-row">${spokes.map(networkBlock).join("")}</div>`:""}${services("PaaS and shared services",apps,"paas-band")}${services("Monitoring and governance",monitor,"governance-band")}</div>
     </div></section>`;
   }
-  const controls=`<div class="tabset" aria-label="Canvas mode">${["Planned","Deployed","Compare"].map(m=>`<button class="tab ${canvasMode===m?"selected":""}" aria-pressed="${canvasMode===m}" data-do="canvasmode" data-id="${m}">${m}</button>`).join("")}</div>`;
+  const controls=context?"":`<div class="tabset" aria-label="Canvas mode">${["Planned","Deployed","Compare"].map(m=>`<button class="tab ${mode===m?"selected":""}" aria-pressed="${mode===m}" data-do="canvasmode" data-id="${m}">${m}</button>`).join("")}</div>`;
+  const legend=changes?`<div class="rollout-legend" aria-label="Diagram layers">${[["existing","Existing in Azure"],["addition",context.additions],["update",context.updates]].map(([id,label])=>`<button type="button" data-map-layer="${id}" aria-pressed="false" class="tab"><i></i>${esc(label)}</button>`).join("")}</div>`:"";
   const sheet=[...diagramGroups(displayed,r=>r.subscription)].map(subscription).join("");
-  return `<section class="card architecture">${head("Architecture canvas",esc(discoveryText()),controls)}<div class="canvas-scroll">${displayed.length?`<div class="blueprint-sheet">${sheet}<svg class="wires" aria-hidden="true"></svg></div>`:empty("No resources match this view and filter selection.")}</div><div class="cardfoot"><span>${displayed.length} resources</span><span class="line-key">${canvasMode!=="Deployed"?"┄ Planned relationship  ":""}${canvasMode!=="Planned"?"━ Observed relationship":""}</span></div></section>`;
+  const hint=changes?"Hover or focus a resource or a layer to see it in the diagram.":"";
+  return `<section class="card architecture${changes?" rollout-diagram":""}" data-mode="${mode}">${head(context?.title||"Architecture canvas",esc(context?.subtitle||discoveryText()),controls)}${legend}<div class="canvas-scroll">${displayed.length?`<div class="blueprint-sheet">${sheet}<svg class="wires" aria-hidden="true"></svg></div>`:empty("No resources match this view and filter selection.")}</div>${changes?`<p class="diagram-hint" aria-live="polite" data-default="${hint}">${hint}</p>`:""}<div class="cardfoot"><span>${displayed.length} resources</span><span class="line-key">${mode!=="Deployed"?"┄ Planned relationship  ":""}${mode!=="Planned"?"━ Observed relationship":""}</span></div></section>`;
 }
 function wireDiagram(){
   const sheet=$(".blueprint-sheet");
   if(window.graphObserver)window.graphObserver.disconnect();
   if(!sheet)return;
+  const panel=sheet.closest(".architecture"), mode=panel.dataset.mode;
   const nodes=new Map([...sheet.querySelectorAll(".azure-node")].map(n=>[n.dataset.id,n]));
+  const changes=panel.classList.contains("rollout-diagram")?new Set([...nodes].filter(([,node])=>node.dataset.layer!=="existing").map(([id])=>id)):null;
   const areas=new Map([...sheet.querySelectorAll("[data-area]")].map(n=>[n.dataset.area,n]));
   const rows=S.view.rollout, bindings=new Map(rows.map(r=>[r.binding.toLowerCase(),r]));
   const observations=new Map(S.inventory.data.resources.map(r=>[keyOf(r),r]));
-  const layout=networkDiagram(rows,observations,canvasMode);
+  const layout=networkDiagram(rows,observations,mode,changes);
   function draw(){
     const box=sheet.getBoundingClientRect(),svg=$(".wires",sheet);
     const drawn=new Set(),labels=[];
@@ -202,17 +213,18 @@ function wireDiagram(){
       }
       if(label)labels.push(`<text x="${labelX}" y="${labelY}">${esc(label)}</text>`);
       const marker=planned?"planned-arrow":"observed-arrow";
-      return `<path d="${route}" class="${planned?"intent":"observed"}" marker-end="url(#${marker})"${peering?` marker-start="url(#${marker})"`:""}><title>${esc(source.name)} → ${esc(target.name)}</title></path>`;
+      return `<path d="${route}" class="${planned?"intent":"observed"}" data-from="${esc(from)}" data-to="${esc(to)}" marker-end="url(#${marker})"${peering?` marker-start="url(#${marker})"`:""}><title>${esc(source.name)} → ${esc(target.name)}</title></path>`;
     }
     const paths=rows.map(r=>{
       const planned=new Set([r.parent,...(r.related||[])].filter(Boolean));
       const deployed=new Set([layout.observedParent(r)?.id,...(r.observedLinks||[]).map(id=>bindings.get(id.toLowerCase())?.id)].filter(Boolean));
       let edges="";
-      if(canvasMode!=="Deployed"&&r.planned)for(const id of planned)if(canvasMode==="Planned"||!deployed.has(id))edges+=edge(id,r.id,true);
-      if(canvasMode!=="Planned")for(const id of deployed)edges+=edge(id,r.id,false);
+      if(mode!=="Deployed"&&r.planned&&(!changes||changes.has(r.id)))for(const id of planned)if(mode==="Planned"||!deployed.has(id))edges+=edge(id,r.id,true);
+      if(mode!=="Planned")for(const id of deployed)edges+=edge(id,r.id,false);
       return edges;
     }).join("");
     svg.innerHTML=`<defs><marker id="planned-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path fill="#718397" d="m0 0 8 4-8 4Z"/></marker><marker id="observed-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path fill="#17779e" d="m0 0 8 4-8 4Z"/></marker></defs>${paths}${labels.join("")}`;
+    if(changes)highlightReviewDiagram(panel);
   }
   window.graphObserver=new ResizeObserver(draw);window.graphObserver.observe(sheet);draw();
 }

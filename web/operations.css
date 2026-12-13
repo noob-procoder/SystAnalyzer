@@ -53,5 +53,22 @@
 .wires .observed{stroke:#17779e}
 .wires text{fill:#3f627b;font-size:10px;text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
 .line-key{color:#4a6382}
+.rollout-legend{display:flex;flex-wrap:wrap;gap:7px;padding:10px 19px;border-bottom:1px solid var(--line)}
+.rollout-legend button{display:flex;align-items:center;gap:5px}
+.rollout-legend i{width:9px;height:9px;border-radius:3px;background:#cce8ef;border:1px solid #257d9c}
+.rollout-legend [data-map-layer="addition"] i{background:#e1d9fb;border:1px dashed #7152b4}
+.rollout-legend [data-map-layer="update"] i{background:#ffe6ad;border-color:#aa6800}
+.rollout-legend button[aria-pressed="true"]{background:#e9f1ff;border-color:#adc9fa}
+.rollout-diagram .azure-node[data-layer="existing"]{background:#f0f9fb;border-color:#baddE8}
+.rollout-diagram .azure-node[data-layer="addition"]{background:#f5f0ff;border:1px dashed #8869c7}
+.rollout-diagram .azure-node[data-layer="addition"] small{color:#67439f}
+.rollout-diagram .azure-node[data-layer="update"]{background:#fff7e6;border-color:#ce9b45}
+.rollout-diagram .azure-node[data-layer="update"] small{color:#805011}
+.rollout-diagram.has-highlight .azure-node:not(.emphasized):not(.diagram-neighbor){opacity:.35}
+.rollout-diagram.has-highlight .wires>path:not(.emphasized){opacity:.22}
+.rollout-diagram .azure-node.emphasized{outline:2px solid #355d86;outline-offset:2px}
+.rollout-diagram .azure-node.diagram-neighbor{border-color:#688bab}
+.rollout-diagram .wires>path.emphasized{stroke-width:2.2}
+.diagram-hint{min-height:34px;margin:0;padding:8px 19px;background:#f5f8fc;color:#35546f;border-top:1px solid var(--line);font-size:12px}
 .state-columns{display:grid;grid-template-columns:1fr 1fr;gap:12px}.state-columns section{min-width:0}.dependency{padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px}.resource-title{display:flex;align-items:center;gap:10px}.sample{background:#fff2d6;color:#79530b;border-color:#eccb87}
 @media(max-width:690px){.topright .sample{display:inline-block;font-size:9px;max-width:100px;line-height:1.2}.topright .env{display:none}.architecture .cardhead{align-items:flex-start;flex-wrap:wrap}.trackfilters{gap:7px;padding:10px}.trackfilters label{flex:1 1 92px}.stage-strip button{flex:1 1 24%}.state-columns{grid-template-columns:1fr}.subscription-box code{max-width:170px;overflow:hidden;text-overflow:ellipsis}}

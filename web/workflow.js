@@ -45,7 +45,6 @@ case "deployment":for(const k of Object.keys(mapFilters))mapFilters[k]="";mapFil
 case "team":selectedTeam=id;if(D.open)D.close();if(page==="teams")renderBody();else location.hash="teams";break;
 case "unit":unitDetail(id);break;
 case "resource":resourceDetail(id);break;
-case "observed":observedDetail(id);break;
 case "propose":case "newunit":propose(id);break;
 case "newresource":{const r=S.view.resources.find(r=>r.id===id);if(r)propose(r.unit,null,id);break}
 case "proposal":proposalDetail(id);break;

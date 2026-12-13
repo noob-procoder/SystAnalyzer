@@ -28,9 +28,9 @@ The unit schema accepts optional `deployment`, `environment`, `team`, and `revie
 
 ## Use your own landing zone
 
-In **Architecture review**, **Existing architecture** compares inventory components with the uploaded, published JSON blueprint. **Engineer proposals** shows submitted steps from each engineer. Open one to compare desired, observed and proposed settings before recording a decision. Engineers can target a blueprint component or specify a new component by Azure ID and scope.
+In **Architecture review**, **Existing architecture** draws the latest observed topology. **Desired architecture** draws the published JSON blueprint. **Engineer proposals** overlays submitted changes on observed resources. Open a proposal to compare desired, observed and proposed settings before recording a decision.
 
-**Approved, awaiting creation** tracks approved Create proposals for the current baseline. Fresh, complete inventory can establish absence. Stale or incomplete evidence displays **Awaiting evidence**. An engineer's deployment claim stays visible until inventory confirms presence. Previously saved approvals without a structured target display **Component unspecified**. Configuration differences on observed components remain in **Validation findings**.
+**Deployment preview** overlays approved additions and updates on the existing topology. Hover or focus a node, legend item, or matching row to highlight the relevant resources. Stale or incomplete inventory displays **Awaiting evidence** in the rollout list. Approvals without a structured target display **Component unspecified** there.
 
 Create a separate database for your team. Run the account commands while that server is stopped. Each prompts for a password. Keep the SQLite file on a protected local volume.
 
