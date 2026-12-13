@@ -52,4 +52,59 @@ def initial():
         (8,"Maya Chen","Inventory synced","Sample inventory export · 5 resources"),
         (5,"Maya Chen","Proposal submitted","Provision the monitoring workspace")]:
         state["events"].append(dict(id=len(state["events"])+1, time=stamp(when), actor=actor, action=action, detail=detail))
+    teams = {"hub":"Cloud Networking","firewall":"Cloud Security","dns":"Cloud Networking",
+             "spoke":"Cloud Networking","route":"Cloud Networking","logs":"Cloud Infrastructure"}
+    for unit in design["units"]:
+        unit.update(team=teams[unit["id"]], deployment="Platform foundation")
+    for resource in design["resources"]:
+        resource["boundary"] = "Connectivity hub" if resource["id"] in ("hub","dns","firewall") else "Workload spoke" if resource["id"] in ("spoke","route") else "Platform services"
+    for item in state["snapshots"]:
+        for row in item["data"]["resources"]:
+            row["boundary"]=next(r["boundary"] for r in design["resources"] if r["binding"]==row["binding"])
+    specs = [
+        ("subnet","Integration subnet","Subnet","Microsoft.Network/virtualNetworks/vnet-app/subnets/integration","spoke",
+         "Cloud Networking",["spoke"],{"properties.addressPrefix":"10.20.1.0/24"},"Workload spoke"),
+        ("policy","Egress firewall policy","Firewall policy","Microsoft.Network/firewallPolicies/orders-egress","firewall",
+         "Cloud Security",["firewall"],{"properties.threatIntelMode":"Alert"},"Connectivity hub"),
+        ("api","Orders API","App Service","Microsoft.Web/sites/orders-api","subnet",
+         "Cloud Infrastructure",["subnet","policy"],{"properties.httpsOnly":True},"Workload spoke"),
+        ("vault","Orders key vault","Key Vault","Microsoft.KeyVault/vaults/kv-orders",None,
+         "Cloud Infrastructure",[],{"properties.enableRbacAuthorization":True},"Platform services")
+    ]
+    for key,name,kind,path,parent,team,deps,props,boundary in specs:
+        design["units"].insert(-1,dict(id=key,name=name,team=team,dependsOn=deps,deployment="Orders rollout"))
+        r=dict(id=key,name=name,type=kind,unit=key,scope="Platform",binding=prefix+path,parent=parent,expected=props,boundary=boundary)
+        design["resources"].insert(-1,r)
+        state["owners"][key]={"Cloud Networking":"Ravi Shah","Cloud Security":"Elena Ruiz","Cloud Infrastructure":"Maya Chen"}[team]
+        if key in ("policy","subnet"):
+            p=dict(id=len(proposals)+1,unit=key,title="Provision "+name,author=state["owners"][key],version=1,snapshot=2,
+                   created=stamp(6),submittedAt=stamp(5),status="Pending validation",evidence="Orders private application rollout",
+                   component=dict(operation="Create",binding=r["binding"],scope=r["scope"],name=name,properties=props))
+            if key=="subnet":
+                p.update(status="Approved",reviewer="Alex Morgan",rationale="Address range reserved",decisionAt=stamp(3),decisionSnapshot=2)
+            proposals.append(p)
+    state["sample"]=True
+    # Give the sample real ARM hierarchy while keeping all inventory explicitly simulated.
+    bindings={}
+    for r in design["resources"]:
+        group={"Connectivity hub":"rg-connectivity","Workload spoke":"rg-orders-network","Platform services":"rg-services"}[r["boundary"]]
+        before=r["binding"]
+        r["binding"]=before.replace("rg-platform",group)
+        bindings[before]=r["binding"]
+        if r["id"]=="spoke":
+            r["relationship"]="VNet peering"
+        if r["id"] in ("api","subnet"):
+            r["segment"]="Application integration"
+        if r["id"]=="api":
+            r["relationship"]="VNet integration"
+            r["parentPath"]="properties.virtualNetworkSubnetId"
+    for item in state["snapshots"]:
+        for r in item["data"]["resources"]:
+            r["binding"]=bindings[r["binding"]]
+            r["parentBinding"]=bindings.get(r["parentBinding"])
+            if "/vnet-app" in r["binding"]:
+                r["relationship"]="VNet peering"
+    for p in proposals:
+        if "component" in p:
+            p["component"]["binding"]=bindings[p["component"]["binding"]]
     return state

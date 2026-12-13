@@ -13,17 +13,21 @@ import secrets
 import sqlite3
 import threading
 import time
+import zipfile
 from urllib.parse import urlsplit, parse_qs
 
-from tracker.azure import collect
+from tracker.azure import collect, collection_design
 from tracker.domain import Problem, evaluate, instant, now, project, require
 from tracker.sample import PEOPLE, initial
+from tracker.icons import PACK as ICON_PACK, ICONS
 from tracker.workflow import change
 
 ROOT = Path(__file__).resolve().parent
 ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript"),
-          "/workflow.js": ("workflow.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
+          "/review.js": ("review.js", "text/javascript"), "/workflow.js": ("workflow.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
           "/mark.svg": ("mark.svg", "image/svg+xml")}
+ASSETS["/operations.js"]=("operations.js","text/javascript")
+ASSETS["/operations.css"]=("operations.css","text/css")
 
 
 def db(path):
@@ -44,6 +48,7 @@ def initialize(path, empty=False):
                 state["versions"] = [dict(id=0, time=now().isoformat(), actor="System", data=dict(name="New landing zone", environment="Unconfigured", resources=[], units=[]))]
                 state["snapshots"] = [dict(id=0, data=dict(source="No inventory", observedAt="1970-01-01T00:00:00+00:00", resources=[], coverage={}))]
                 state.update(proposals=[], events=[], owners={}, blockers={})
+                state["sample"]=False
             con.execute("INSERT INTO workspace VALUES(1,?)", (json.dumps(state),))
 
 
@@ -64,7 +69,7 @@ def scheduled_collection(path, minutes, stop):
                 if not baseline["data"]["resources"]:
                     continue
                 try:
-                    snapshot = collect(baseline["data"])
+                    snapshot = collect(collection_design(before))
                     error = None
                 except (Problem, OSError) as exc:
                     snapshot, error = None, str(exc)
@@ -149,6 +154,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path in ASSETS:
             name, mime = ASSETS[path]
             return self.reply(200, (ROOT/"web"/name).read_bytes(), mime)
+        elif path.startswith("/icons/") and path[7:] in ICONS:
+            with zipfile.ZipFile(ICON_PACK) as archive:
+                return self.reply(200,archive.read(ICONS[path[7:]]),"image/svg+xml")
         actor, role = self.identity(con)
         if post and path == "/api/logout":
             cookie = SimpleCookie(self.headers.get("Cookie",""))
@@ -163,7 +171,7 @@ class Handler(BaseHTTPRequestHandler):
                 require(role in ("Engineer","Validator"), "Collector permission required.", 403)
                 current = load(con)
                 require(current["rev"] == body.get("rev"), "Workspace changed. Refresh before syncing.", 409)
-                body["data"] = collect(current["versions"][-1]["data"])
+                body["data"] = collect(collection_design(current))
                 cmd = "inventory"
             con.execute("BEGIN IMMEDIATE")
             s = load(con)
@@ -176,6 +184,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             names = PEOPLE if self.server.demo else dict(con.execute("SELECT name,role FROM users"))
             return self.reply(200, dict(rev=s["rev"], actor=actor, role=role, demo=self.server.demo, people=names,
+                sample=s.get("sample",False) or any(i["data"]["source"]=="Sample inventory export" for i in s["snapshots"]),
                 view=project(s), baseline=s["versions"][-1], inventory=s["snapshots"][-1], draft=s["draft"],
                 versions=[{k:v for k,v in item.items() if k!="data"} for item in s["versions"]],
                 snapshots=[dict(id=i["id"], source=i["data"]["source"], observedAt=i["data"]["observedAt"]) for i in s["snapshots"]],

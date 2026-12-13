@@ -4,6 +4,23 @@ from pathlib import PurePath
 from .domain import blueprint, inventory, instant, now, project, require, string
 
 
+def proposed_component(value, design, unit):
+    require(isinstance(value, dict), "Supply a proposed component.")
+    operation = value.get("operation")
+    require(operation in ("Create", "Update"), "Choose Create or Update.")
+    properties = value.get("properties")
+    require(isinstance(properties, dict), "Proposed settings must be a JSON object.")
+    binding = string(value.get("binding"), "resource binding", 1500)
+    resource = next((r for r in design["resources"] if r["binding"].lower() == binding.lower()), None)
+    if resource:
+        require(resource["unit"] == unit, "Choose a component from the selected unit.")
+        name, scope, binding = resource["name"], resource["scope"], resource["binding"]
+    else:
+        name = string(value.get("name"), "component name")
+        scope = string(value.get("scope"), "inventory scope")
+    return dict(name=name, scope=scope, binding=binding, operation=operation, properties=properties)
+
+
 def change(s, cmd, body, actor, role):
     t = now().isoformat()
     base = s["versions"][-1]
@@ -56,13 +73,15 @@ def change(s, cmd, body, actor, role):
             file_ref = dict(name=name, digest=digest)
         p = dict(id=len(s["proposals"])+1, unit=unit["id"], title=title, evidence=evidence, attachment=file_ref,
                  status="Proposed", version=base["id"], snapshot=snap["id"], author=actor, created=t)
+        if "component" in body:
+            p["component"] = proposed_component(body["component"], base["data"], unit["id"])
         if body.get("revises"):
             old = next((p for p in s["proposals"] if p["id"] == body["revises"]), None)
             require(old and old["status"] == "Rejected" and old["unit"] == unit["id"], "Only a rejected step for this unit can be revised.")
             p["revises"] = old["id"]
         s["proposals"].append(p)
         note("Step proposed", title, proposal=p["id"])
-    elif cmd in ("submit", "decide", "deploy"):
+    elif cmd in ("submit", "decide", "deploy", "job"):
         p = next((p for p in s["proposals"] if p["id"] == body.get("id")), None)
         require(p, "Step not found.", 404)
         require(p["version"] == base["id"], "Create a new proposal against the current baseline.", 409)
@@ -84,10 +103,21 @@ def change(s, cmd, body, actor, role):
             p.update(status=decision, reviewer=actor, rationale=string(body.get("rationale"), "review rationale", 2000),
                      decisionAt=t, decisionSnapshot=snap["id"])
             action = "Step " + decision.lower()
+        elif cmd == "job":
+            permit("Engineer")
+            require(p["status"]=="Approved", "A deployment job needs an approved step.",409)
+            stage=body.get("stage")
+            require(stage in ("Deploying","Failed"), "Choose a job outcome.")
+            require(stage!=p.get("jobState"), "This job already has that state.",409)
+            if stage=="Deploying":
+                unit=next(u for u in project(s)["units"] if u["id"]==p["unit"])
+                require(not unit["waiting"] and not unit["blocker"],"Resolve the current blockers before starting a job.",409)
+            p.update(jobState=stage,jobAt=t,delivery=string(body.get("delivery"),"job reference",500))
+            action="Job started" if stage=="Deploying" else "Job failed"
         else:
             permit("Engineer")
             require(p["status"] == "Approved", "Deployment requires an approved step.", 409)
-            p.update(status="Deployed", delivery=string(body.get("delivery"), "deployment reference", 500), deployedAt=t)
+            p.update(status="Deployed", jobState="Succeeded", delivery=string(body.get("delivery"), "deployment reference", 500), deployedAt=t)
             action = "Deployment recorded"
         note(action, p["title"], proposal=p["id"], version=p["version"], snapshot=snap["id"])
     elif cmd in ("assign", "comment", "blocker"):
@@ -96,6 +126,10 @@ def change(s, cmd, body, actor, role):
         if cmd == "assign":
             value = string(body.get("owner"), "owner")
             s["owners"][unit["id"]] = value
+            if "team" in body:
+                team=string(body["team"],"owning team")
+                s.setdefault("teams",{})[unit["id"]]=team
+                value=f"{value} · {team}"
         elif cmd == "comment":
             value = string(body.get("text"), "comment", 3000)
         else:

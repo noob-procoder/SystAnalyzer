@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from graphlib import TopologicalSorter, CycleError
 import ipaddress
 import re
+from .icons import ICONS
 
 
 class Problem(ValueError):
@@ -56,6 +57,9 @@ def blueprint(data):
     deps = {}
     for key, unit in units.items():
         string(unit.get("name"), "unit name")
+        for field in ("team","reviewTeam","environment","deployment"):
+            if field in unit:
+                string(unit[field],field)
         links = unit.get("dependsOn", [])
         require(isinstance(links, list) and all(isinstance(v, str) and v in units for v in links), "A unit dependency is invalid.")
         deps[key] = links
@@ -66,6 +70,11 @@ def blueprint(data):
         raise Problem("The deployment dependencies contain a cycle.") from error
     bindings = set()
     for resource in resources.values():
+        for field in ("boundary","segment","relationship","iconId"):
+            if field in resource:
+                string(resource[field],field)
+        if "iconId" in resource:
+            require(resource["iconId"] in ICONS,"Choose an icon ID in the official Azure icon pack.")
         for field in ("name", "type", "scope", "binding", "unit"):
             string(resource.get(field), field, 1500 if field == "binding" else 160)
         require(resource["unit"] in units, "A resource refers to an unknown unit.")
@@ -86,6 +95,9 @@ def blueprint(data):
                 except (ValueError, TypeError) as error:
                     raise Problem(f"Invalid network prefix on {resource['name']}.") from error
         parent = resource.get("parent")
+        if "related" in resource:
+            links=resource["related"]
+            require(isinstance(links,list) and all(isinstance(k,str) and k in resources and k!=resource["id"] for k in links),"Invalid related resource ID.")
         require(parent is None or isinstance(parent, str) and parent in resources, "Unknown topology parent.")
         if "parentPath" in resource:
             string(resource["parentPath"], "parent property path")
@@ -121,6 +133,8 @@ def inventory(data):
     coverage = data.get("coverage")
     require(isinstance(coverage, dict) and coverage and all(v in ("complete", "partial", "unreadable") for v in coverage.values()), "Declare coverage per scope as complete, partial or unreadable.")
     rows = data.get("resources")
+    if "readBindings" in data:
+        require(isinstance(data["readBindings"],list) and all(isinstance(b,str) for b in data["readBindings"]), "Invalid list of inventoried bindings.")
     require(isinstance(rows, list) and len(rows) <= 3000, "Supply a list of up to 3,000 observed resources.")
     seen = set()
     for row in rows:
@@ -129,6 +143,8 @@ def inventory(data):
         require(binding not in seen and isinstance(row.get("scope"), str) and row["scope"] in coverage, "Duplicate binding or undeclared scope.")
         require(isinstance(row.get("properties"), dict), "Observed properties must be an object.")
         require(row.get("parentBinding") is None or isinstance(row["parentBinding"], str), "Invalid observed parent binding.")
+        if "relatedBindings" in row:
+            require(isinstance(row["relatedBindings"],list) and all(isinstance(k,str) for k in row["relatedBindings"]),"Invalid observed relationships.")
         seen.add(binding)
     return data
 
@@ -162,6 +178,12 @@ def evaluate(design, snapshot, at=None):
                 outcome = "Unknown" if "parentBinding" not in observed else "Aligned" if (observed_parent or "").lower() == parent_binding.lower() else "Drift"
                 checks.append(dict(field="Topology parent", expected=parent_binding, actual=observed_parent, status=outcome))
             outcomes = {c["status"] for c in checks}
+            if "related" in r:
+                wanted=sorted({desired[k]["binding"].lower() for k in r["related"]})
+                found=sorted({k.lower() for k in observed.get("relatedBindings",[])})
+                outcome="Unknown" if "relatedBindings" not in observed else "Aligned" if wanted==found else "Drift"
+                checks.append(dict(field="Related resources",expected=wanted,actual=found,status=outcome))
+                outcomes.add(outcome)
             status = "Drift" if "Drift" in outcomes else "Unknown" if "Unknown" in outcomes else "Aligned"
         results.append({**r, "status":status, "checks":checks, "observed":observed is not None,
                         "actualParent":bindings.get(((observed or {}).get("parentBinding") or "").lower()),
@@ -186,13 +208,10 @@ def project(state, at=None):
         claims = [p for p in state["proposals"] if p["unit"] == unit["id"] and p["version"] == base["id"] and p.get("deployedAt")]
         deployed = max((p["deployedAt"] for p in claims), default=None)
         aligned = sum(r["status"] == "Aligned" for r in members)
-        verified = bool(deployed and instant(snap["data"]["observedAt"]) > instant(deployed) and aligned == len(members))
-        units.append({**unit, "aligned":aligned, "total":len(members), "verified":verified,
+        units.append({**unit, "aligned":aligned, "total":len(members),
+                      "team":state.get("teams",{}).get(unit["id"],unit.get("team","Unassigned")),
                       "deployedAt":deployed, "owner":state["owners"].get(unit["id"], "Unassigned"),
                       "blocker":state["blockers"].get(unit["id"], "")})
-    verified_ids = {u["id"] for u in units if u["verified"]}
-    for unit in units:
-        unit["waiting"] = [k for k in unit.get("dependsOn", []) if k not in verified_ids]
     outcomes = []
     for resource in resources:
         if resource["checks"]:
@@ -200,5 +219,60 @@ def project(state, at=None):
         else:
             outcomes.append(resource["status"])
     coverage = dict(conclusive=sum(result != "Unknown" for result in outcomes), applicable=len(outcomes))
-    return dict(units=units, resources=resources, version=base["id"], snapshot=snap["id"],
+    creation = creation_queue(state, base, snap, at or now())
+    from .operations import rollout
+    operations = rollout(state, base, snap, resources, units, at or now())
+    for unit in units:
+        planned=[r for r in operations if r["planned"] and r["unit"]==unit["id"]]
+        unit["verified"]=bool(planned and all(r["verified"] for r in planned))
+    verified_ids={u["id"] for u in units if u["verified"]}
+    for unit in units:
+        unit["waiting"]=[dep for dep in unit.get("dependsOn",[]) if dep not in verified_ids]
+    return dict(units=units, resources=resources, rollout=operations, creation=creation, version=base["id"], snapshot=snap["id"],
                 ruleVersion="1", coverage=coverage, observedAt=snap["data"]["observedAt"])
+
+
+def creation_queue(state, base, latest, at):
+    """Report approved creates until inventory establishes presence. Preserve legacy approval records."""
+    rows = []
+    baseline_bindings = {r["binding"].lower() for r in base["data"]["resources"]}
+    snapshots = state["snapshots"]
+    index = {}
+    def has_component(snapshot, scope, key):
+        if snapshot["id"] not in index:
+            index[snapshot["id"]] = {(r["scope"], r["binding"].lower()) for r in snapshot["data"]["resources"]}
+        return (scope, key) in index[snapshot["id"]]
+    for p in state["proposals"]:
+        if p["version"] != base["id"] or p["status"] not in ("Approved", "Deployed"):
+            continue
+        target = p.get("component")
+        if not target:
+            if p["status"] == "Approved":
+                rows.append(dict(proposal=p["id"], evidence="Component unspecified"))
+            continue
+        if target["operation"] != "Create":
+            continue
+        key, scope = target["binding"].lower(), target["scope"]
+        decision = instant(p["decisionAt"])
+        observed_since_approval = any(
+            instant(item["data"]["observedAt"]) >= decision
+            and item["data"]["coverage"].get(scope, "unreadable") != "unreadable"
+            and has_component(item, scope, key)
+            for item in reversed(snapshots)
+        )
+        if observed_since_approval:
+            continue
+        data = latest["data"]
+        observed = instant(data["observedAt"])
+        fresh = timedelta(0) <= at - observed <= timedelta(hours=24)
+        coverage = data["coverage"].get(scope, "unreadable")
+        if fresh and coverage != "unreadable" and has_component(latest, scope, key):
+            continue
+        covers_binding = key in baseline_bindings or key in (b.lower() for b in data.get("readBindings",[])) or (
+            scope in base["data"].get("managedScopes", []) and data["source"] != "Azure CLI · bound resources"
+        )
+        after_claim = not p.get("deployedAt") or observed >= instant(p["deployedAt"])
+        absent = fresh and coverage == "complete" and covers_binding and after_claim
+        evidence = "Absent at last sync" if absent else "Awaiting evidence"
+        rows.append(dict(proposal=p["id"], evidence=evidence))
+    return rows

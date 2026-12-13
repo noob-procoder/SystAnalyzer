@@ -14,6 +14,12 @@ The local demo starts as engineer Maya Chen. Select the name at the bottom of th
 
 ## Follow one deployment through verification
 
+The **Orders rollout** example is simulated. Select it in the deployment filter, then select **Orders API**. Cloud Infrastructure owns the application. Its prerequisite resources link to Cloud Networking's queued integration subnet and Cloud Security's egress policy awaiting review. **Team queues** lists the teams waiting on each prerequisite. The hub network is verified against the sample inventory. The Orders key vault is planned.
+
+Use **Planned**, **Deployed**, and **Compare** to switch topology layers. The diagram places the hub beside the workload VNets, nests subnets inside their VNets, and places PaaS and monitoring services below the network. Dotted connectors represent planned relationships. Solid connectors represent observed relationships. Select a node for configuration, discovery age, ownership, dependencies and change history. Use **Open step** to record a job start, failure, retry or successful execution. A successful job awaits a newer inventory snapshot matching the required configuration.
+
+The unit schema accepts optional `deployment`, `environment`, `team`, and `reviewTeam` labels. Blueprint resources accept `boundary`, `segment`, `relationship`, and an optional official Azure `iconId`. Imported inventory can carry its own boundary and segment labels. The deployed layer uses the inventory's recorded relationships. The canvas serves the unmodified Microsoft SVGs locally from the official V25 archive. Unmapped types use Microsoft's All Resources icon. [Microsoft Azure architecture icons and usage terms](https://learn.microsoft.com/en-us/azure/architecture/icons/)
+
 1. Select **Route table** on the overview map. Inspect the desired and observed properties, then select **Propose change**. Enter the planned change and supporting evidence. An optional attachment is retained with its content digest.
 2. In **Next-step planner**, open the saved proposal and **Submit for validation**. Switch to validator Alex Morgan, open **Approval queue**, inspect the submission evidence, and record a decision and rationale. A rejected proposal can be revised and resubmitted.
 3. Switch to Maya, open the approved step, enter its external pipeline run reference, and record deployment.
@@ -21,6 +27,10 @@ The local demo starts as engineer Maya Chen. Select the name at the bottom of th
 5. Open **Deployment units**. Traffic routing verifies when its current-baseline deployment has a newer observation and every managed check passes. A subsequent mismatching export reopens drift. Open **Submission evidence** or **Decision evidence** on the proposal to inspect the original comparison.
 
 ## Use your own landing zone
+
+In **Architecture review**, **Existing architecture** compares inventory components with the uploaded, published JSON blueprint. **Engineer proposals** shows submitted steps from each engineer. Open one to compare desired, observed and proposed settings before recording a decision. Engineers can target a blueprint component or specify a new component by Azure ID and scope.
+
+**Approved, awaiting creation** tracks approved Create proposals for the current baseline. Fresh, complete inventory can establish absence. Stale or incomplete evidence displays **Awaiting evidence**. An engineer's deployment claim stays visible until inventory confirms presence. Previously saved approvals without a structured target display **Component unspecified**. Configuration differences on observed components remain in **Validation findings**.
 
 Create a separate database for your team. Run the account commands while that server is stopped. Each prompts for a password. Keep the SQLite file on a protected local volume.
 
@@ -49,7 +59,7 @@ For example, a required subnet route-table association can be expressed as an ex
 
 ### Azure collection
 
-Use **Sync inventory → Collect from Azure** with an authenticated Azure CLI on the server and read access to the bound resource IDs. The adapter issues a targeted read per binding, records collection errors, and extracts the managed fields. It can derive a subnet's parent from its ARM ID. Other relationship types need an observable parent field or an imported topology export. The collector covers the declared resources. A full inventory export can also disclose unexpected resources in managed scopes. [Azure CLI resource reads](https://learn.microsoft.com/en-us/cli/azure/resource?view=azure-cli-latest#az-resource-show)
+Use **Sync inventory → Collect from Azure** with an authenticated Azure CLI on the server. The adapter reads baseline resources and approved component bindings. For managed scopes it also enumerates their bound resource groups to discover additional resources. It records missing permissions as partial coverage. It derives subnet containment from ARM IDs and reads remote VNet IDs from returned peering records. Set `parentPath` for other observable parent relationships, or import an inventory export. Optional blueprint `related` IDs and observed `relatedBindings` support comparison of multiple connections. [Azure CLI resource reads](https://learn.microsoft.com/en-us/cli/azure/resource?view=azure-cli-latest#az-resource-show)
 
 For periodic collection, start the server with `--sync-minutes 15`. The collector discards a result if another snapshot or baseline supersedes its inputs while it is reading. Collection is disabled by default. The browser polls for team updates every ten seconds and checks the workspace revision before applying a change.
 

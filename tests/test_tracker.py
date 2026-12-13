@@ -44,6 +44,33 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(Problem,"Overlapping"):
             blueprint(self.design)
 
+    def test_cross_team_release_and_stale_evidence(self):
+        from tracker.workflow import change
+        def resources(at=None):
+            return {r["id"]:r for r in project(self.state,at)["rollout"]}
+        initial_rows=resources()
+        self.assertTrue(initial_rows["hub"]["verified"])
+        self.assertEqual(set(initial_rows["api"]["waitingOn"]),{"subnet","policy"})
+        self.assertEqual(initial_rows["vault"]["stage"],"Planned")
+        for key in ("subnet","policy"):
+            step=next(p for p in self.state["proposals"] if p["unit"]==key)
+            if key=="policy":
+                change(self.state,"decide",dict(id=step["id"],decision="Approved",rationale="Egress reviewed"),"Alex Morgan","Validator")
+            change(self.state,"job",dict(id=step["id"],stage="Deploying",delivery=key+"-job"),"Maya Chen","Engineer")
+            self.assertEqual(resources()[key]["stage"],"Deploying")
+            change(self.state,"deploy",dict(id=step["id"],delivery=key+"-run"),"Maya Chen","Engineer")
+            self.assertEqual(resources()[key]["stage"],"Awaiting verification")
+            self.assertIn(key,resources()["api"]["waitingOn"])
+            result=resources()[key]
+            parent=resources()[result["parent"]]
+            data={**self.snap,"observedAt":now().isoformat(),"resources":list(self.state["snapshots"][-1]["data"]["resources"])}
+            data["resources"].append(dict(scope=result["scope"],binding=result["binding"],properties=result["expected"],parentBinding=parent["binding"]))
+            change(self.state,"inventory",dict(data=data),"Maya Chen","Engineer")
+            self.assertTrue(resources()[key]["verified"])
+        self.assertEqual(resources()["api"]["stage"],"Planned")
+        self.assertFalse(resources(now()+timedelta(days=2))["subnet"]["verified"])
+        self.assertEqual(resources(now()+timedelta(days=2))["api"]["stage"],"Blocked")
+
     def test_azure_partial_read(self):
         r = self.design["resources"][0]
         with patch.object(azure.shutil,"which",return_value="az"), patch.object(azure.subprocess,"run") as run:
@@ -54,6 +81,28 @@ class ValidationTests(unittest.TestCase):
             run.return_value.returncode = 1
             run.return_value.stderr = "AuthorizationFailed"
             self.assertEqual(azure.collect(dict(resources=[r]))["coverage"]["Platform"],"partial")
+
+    def test_managed_group_discovery_and_off_blueprint_proposal(self):
+        from types import SimpleNamespace
+        from tracker.workflow import change
+        hub=self.design["resources"][0]
+        extra=hub["binding"].replace("Microsoft.Network/virtualNetworks/vnet-hub","Microsoft.Storage/storageAccounts/artifacts")
+        responses=[dict(id=hub["binding"],properties={"addressSpace":{"addressPrefixes":["10.0.0.0/16"]}}),
+                   [dict(id=extra,location="eastus",type="Microsoft.Storage/storageAccounts")]]
+        with patch.object(azure.shutil,"which",return_value="az"), patch.object(azure.subprocess,"run") as run:
+            run.side_effect=[SimpleNamespace(returncode=0,stdout=json.dumps(v)) for v in responses]
+            inv=azure.collect(dict(resources=[hub],managedScopes=["Platform"]))
+        self.assertEqual(len(inv["resources"]),2)
+        change(self.state,"inventory",dict(data=inv),"Maya Chen","Engineer")
+        rows=project(self.state)["rollout"]
+        unexpected=next(r for r in rows if r["binding"]==extra)
+        self.assertTrue(unexpected["observed"])
+        self.assertEqual((unexpected["planned"],unexpected["status"],unexpected["iconId"]),(False,"Unexpected","10086"))
+        component=dict(binding=extra+"2",scope="Platform",name="New artifacts",operation="Create",properties={"location":"eastus"})
+        change(self.state,"propose",dict(unit="api",title="Provision storage",evidence="Orders archive",component=component),"Maya Chen","Engineer")
+        addition=next(r for r in project(self.state)["rollout"] if r["binding"]==component["binding"])
+        self.assertTrue(addition["planned"])
+        self.assertFalse(addition["observed"])
 
 
 class HttpWorkflowTests(unittest.TestCase):
@@ -150,6 +199,37 @@ class HttpWorkflowTests(unittest.TestCase):
         u = self.state()["view"]["units"][0]
         self.assertEqual((u["owner"],u["blocker"]),("Engineer A","Waiting for DNS"))
         self.assertEqual(self.state()["events"][-2]["detail"],"Hub connectivity · Investigating")
+
+    def test_approved_component_creation_uses_inventory_evidence(self):
+        target = self.state()["baseline"]["data"]["resources"][-1]
+        component = dict(binding=target["binding"], operation="Create", properties={"properties.retentionInDays":45})
+        self.act("propose",unit=target["unit"],title="Create monitoring",evidence="Retain logs for 45 days.",component=component)
+        p = self.state()["proposals"][-1]
+        self.assertEqual(p["component"]["properties"],component["properties"])
+        self.act("submit",id=p["id"])
+        self.assertNotIn(p["id"],[item["proposal"] for item in self.state()["view"]["creation"]])
+        self.act("decide","Reviewer B",id=p["id"],decision="Approved",rationale="Reviewed variance.")
+        def evidence():
+            return {r["proposal"]:r["evidence"] for r in self.state()["view"]["creation"]}
+        self.assertEqual(evidence()[p["id"]],"Absent at last sync")
+        self.act("deploy",id=p["id"],delivery="build-42")
+        self.assertEqual(evidence()[p["id"]],"Awaiting evidence")
+        snap = self.state()["inventory"]["data"]
+        def observe():
+            snap["observedAt"] = now().isoformat()
+            self.act("inventory",data=snap)
+        snap["coverage"][target["scope"]] = "partial"
+        observe()
+        self.assertEqual(evidence()[p["id"]],"Awaiting evidence")
+        snap["coverage"][target["scope"]] = "complete"
+        observe()
+        self.assertEqual(evidence()[p["id"]],"Absent at last sync")
+        snap["resources"].append(dict(binding=target["binding"],scope=target["scope"],properties=component["properties"]))
+        observe()
+        self.assertNotIn(p["id"],evidence())
+        snap["resources"].pop()
+        observe()
+        self.assertNotIn(p["id"],evidence())
 
     def test_scheduled_sync_commits_snapshot_and_records_failure(self):
         class OneCycle:

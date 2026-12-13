@@ -1,0 +1,57 @@
+.trackfilters{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;padding:14px 17px;background:#fff;border:1px solid var(--line);border-radius:9px;margin-bottom:14px}
+.trackfilters label{display:grid;gap:3px;flex:1 1 120px;color:#5c6e84;font-size:11px;font-weight:600}
+.trackfilters select{width:100%;min-width:0;border:1px solid #cbd6e3;border-radius:5px;padding:6px 5px;background:white;color:var(--ink);font-size:12px}
+.stage-strip{display:flex;flex-wrap:wrap;background:white;border:1px solid var(--line);border-radius:9px;margin-bottom:18px;overflow:hidden}
+.stage-strip button{border:0;border-right:1px solid #e4eaf0;padding:12px 10px;background:transparent;flex:1 1 80px;color:var(--ink);text-align:left}
+.stage-strip small{display:block;font-size:11px;color:#5b6d83}.stage-strip strong{font-size:23px;font-weight:620}
+.stage-strip button:hover,.stage-strip button.chosen{background:#eaf2ff}
+.canvas-scroll{overflow:auto;background:#fff}
+.blueprint-sheet{position:relative;min-width:790px;padding:12px 24px 22px}
+.subscription-box{position:relative;border:1px dashed #b3c2cc;border-radius:10px;padding:14px 19px 18px;margin-top:25px}
+.subscription-box+.subscription-box{margin-top:42px}
+.subscription-box>header{display:flex;align-items:center;gap:8px;position:absolute;top:-25px;left:19px;padding:0 8px;background:white;color:#34516a;font-size:13px}
+.subscription-box>header img,.rg-name img{width:22px;height:22px;object-fit:contain}
+.subscription-box code{font-size:10px;color:#586c83}
+.subscription-layout{display:grid;grid-template-columns:minmax(201px,1fr) minmax(0,3fr);gap:66px;align-items:start;padding-top:6px}
+.hub-column,.spoke-column{display:grid;gap:28px;min-width:0}
+.spoke-column:only-child{grid-column:1/-1}
+.spoke-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:50px}
+.rg-network,.service-group{min-width:0}
+.rg-name{display:flex;align-items:center;gap:7px;padding:0 7px;color:#4b6479;font-size:12px;overflow-wrap:anywhere}
+.vnet-frame{margin-top:5px;border:1px solid #90a9be;border-radius:8px;background:#f5f9fc;padding:10px 12px 14px;min-height:112px}
+.hub-network .vnet-frame{background:#f4f9fa}
+.vnet-content{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:10px;align-items:stretch}
+.vnet-content:empty{display:none}
+.subnet-zone,.network-services{min-width:0;border-radius:6px;padding:8px 10px}
+.subnet-zone{border:1px dashed #9aadba;background:#fff}
+.subnet-zone h3,.architecture-band h3{margin:0 0 4px;font-size:12px;font-weight:600;color:#3d627e}
+.subnet-zone h3{text-align:center}
+.architecture-icons{display:flex;justify-content:center;align-items:flex-start;gap:9px;flex-wrap:wrap}
+.architecture-band{border:1px solid #c5cfd7;border-radius:7px;background:#f8fafb;padding:9px 10px}
+.architecture-band>h3{margin-bottom:6px}
+.governance-band{justify-self:center;min-width:185px;background:#f3f7fb}
+.service-groups{display:flex;flex-wrap:wrap;gap:10px}
+.paas-band .service-group{flex:1 0 145px}
+.service-group{padding:5px 4px;border:1px solid #d6e0e7;border-radius:5px;background:white}
+.service-group .rg-name{font-size:11px}
+.service-group .rg-name img{width:16px;height:16px}
+.azure-node.graphnode{position:relative;z-index:2;left:auto;top:auto;transform:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;color:var(--ink);max-width:102px;width:102px;min-height:79px;padding:5px;border:1px solid transparent;border-radius:6px;text-shadow:none;background:transparent}
+.azure-node img,.resource-title img{width:31px;height:31px;object-fit:contain;flex:none}
+.azure-node strong{display:block;font-size:11px;font-weight:600;line-height:1.2}
+.azure-node small{display:block;margin-top:3px;font-size:10px;color:#507187;line-height:1.15}
+.azure-node.graphnode.network-node,.network-context{display:flex;flex-direction:row;justify-content:flex-start;align-items:center;gap:7px;width:max-content;max-width:100%;text-align:left;min-height:34px;padding:4px 6px;margin-bottom:5px;color:#234760;font-size:12px}
+.network-node img,.network-context img{width:25px;height:25px}
+.azure-node.graphnode:hover,.azure-node.graphnode:focus-visible{border-color:#557d9f;background:#eef5fb;outline:none}
+.azure-node[data-state="Missing"] small{color:#9b3d2c}
+.azure-node[data-state="Drift"] small,.azure-node[data-state="Blocked"] small{color:#975707}
+.azure-node[data-state="Unexpected"] small,.azure-node[data-state="Awaiting review"] small{color:#7553a1}
+.azure-node[data-state="Verified"] small,.azure-node[data-state="Aligned"] small{color:#1a6b60}
+.azure-node[data-state="Unknown"] small,.azure-node[data-state="Last known"] small{color:#5d6d80}
+.blueprint-sheet .wires{position:absolute;inset:0;pointer-events:none;z-index:1;width:100%;height:100%;overflow:visible}
+.wires>path{fill:none;stroke-width:1.25}
+.wires .intent{stroke:#718397;stroke-dasharray:4 3}
+.wires .observed{stroke:#17779e}
+.wires text{fill:#3f627b;font-size:10px;text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
+.line-key{color:#4a6382}
+.state-columns{display:grid;grid-template-columns:1fr 1fr;gap:12px}.state-columns section{min-width:0}.dependency{padding:8px 14px;border-bottom:1px solid var(--line);font-size:12px}.resource-title{display:flex;align-items:center;gap:10px}.sample{background:#fff2d6;color:#79530b;border-color:#eccb87}
+@media(max-width:690px){.topright .sample{display:inline-block;font-size:9px;max-width:100px;line-height:1.2}.topright .env{display:none}.architecture .cardhead{align-items:flex-start;flex-wrap:wrap}.trackfilters{gap:7px;padding:10px}.trackfilters label{flex:1 1 92px}.stage-strip button{flex:1 1 24%}.state-columns{grid-template-columns:1fr}.subscription-box code{max-width:170px;overflow:hidden;text-overflow:ellipsis}}

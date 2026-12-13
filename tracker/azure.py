@@ -6,21 +6,40 @@ import subprocess
 from .domain import require, now
 
 
+def collection_design(state):
+    design=state["versions"][-1]
+    resources={r["binding"].lower():dict(r,expected=dict(r["expected"])) for r in design["data"]["resources"]}
+    for p in state["proposals"]:
+        c=p.get("component")
+        if not c or p["version"]!=design["id"] or p["status"] not in ("Approved","Deployed"):
+            continue
+        r=resources.setdefault(c["binding"].lower(),dict(binding=c["binding"],scope=c["scope"],type="Resource",expected={}))
+        for key,value in c["properties"].items():
+            r["expected"].setdefault(key,value)
+    return {**design["data"],"resources":list(resources.values())}
+
+
 def collect(design):
     cli = shutil.which("az")
     require(cli, "Azure CLI is unavailable on the server. Import an inventory export or install and sign in to Azure CLI.", 422)
     observed_at = now().isoformat()
-    result = dict(source="Azure CLI · bound resources", observedAt=observed_at, resources=[], coverage={}, errors=[])
+    result = dict(source="Azure CLI · bound resources", observedAt=observed_at, resources=[], coverage={}, errors=[],readBindings=[])
+    intended={r.get("id"):r["binding"] for r in design["resources"] if r.get("id")}
+    groups=set()
     for r in design["resources"]:
         scope, binding = r["scope"], r["binding"]
         # Azure CLI can be a Windows command wrapper. Allow only ARM ID characters.
         require(re.fullmatch(r"/subscriptions/[a-fA-F0-9-]{36}/[a-zA-Z0-9_./:-]+", binding, re.I), "Live collection needs a supported subscription resource ID for every binding.")
         result["coverage"].setdefault(scope, "complete")
+        segments=binding.split("/")
+        if scope in design.get("managedScopes",[]) and len(segments)>5 and segments[3].lower()=="resourcegroups":
+            groups.add((scope,segments[2],segments[4]))
         try:
             call = subprocess.run([cli, "resource", "show", "--ids", binding, "--output", "json", "--only-show-errors"],
                                   capture_output=True, text=True, timeout=30, encoding="utf-8")
             if call.returncode:
                 if "(ResourceNotFound)" in call.stderr:
+                    result["readBindings"].append(binding)
                     continue
                 raise ValueError("Read failed. Check Azure sign-in and resource permissions.")
             raw = json.loads(call.stdout)
@@ -35,6 +54,14 @@ def collect(design):
                 else:
                     props[path] = value
             row = dict(binding=binding, scope=scope, properties=props)
+            network=raw.get("properties",{})
+            peers=network.get("virtualNetworkPeerings")
+            if isinstance(peers,list):
+                row["relatedBindings"]=[peer["properties"]["remoteVirtualNetwork"]["id"] for peer in peers
+                                        if peer.get("properties",{}).get("remoteVirtualNetwork",{}).get("id")]
+                intended_parent=intended.get(r.get("parent"))
+                if intended_parent and intended_parent.lower() in (k.lower() for k in row["relatedBindings"]):
+                    row["parentBinding"]=intended_parent
             if r.get("parentPath"):
                 parent = raw
                 for part in r["parentPath"].split("."):
@@ -47,7 +74,24 @@ def collect(design):
             elif r["type"].lower() == "subnet" and "/subnets/" in binding.lower():
                 row["parentBinding"] = binding.rsplit("/", 2)[0]
             result["resources"].append(row)
+            result["readBindings"].append(binding)
         except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             result["coverage"][scope] = "partial"
             result["errors"].append(dict(binding=binding, reason=str(error)[:250]))
+    known={r["binding"].lower() for r in design["resources"]}
+    for scope,subscription,group in sorted(groups):
+        try:
+            call=subprocess.run([cli,"resource","list","--subscription",subscription,"--resource-group",group,
+                                 "--output","json","--only-show-errors"],capture_output=True,text=True,timeout=60,encoding="utf-8")
+            require(call.returncode==0,"Resource group inventory unavailable.")
+            items=json.loads(call.stdout)
+            require(isinstance(items,list),"Expected a resource group inventory.")
+            for item in items:
+                rid=item["id"]
+                if rid.lower() not in known:
+                    result["resources"].append(dict(binding=rid,scope=scope,properties={"location":item.get("location"),"type":item.get("type")}))
+                    known.add(rid.lower())
+        except (KeyError,TypeError,ValueError,OSError,subprocess.TimeoutExpired) as error:
+            result["coverage"][scope]="partial"
+            result["errors"].append(dict(binding=group,reason=str(error)[:250]))
     return result

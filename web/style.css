@@ -11,3 +11,7 @@ dialog{border:1px solid var(--line);padding:0;border-radius:12px;width:min(590px
 @media(max-width:900px){.sidebar{width:180px}.shell{margin-left:180px}.dashboard{grid-template-columns:minmax(0,1fr)}.pagehead{align-items:flex-start;flex-wrap:wrap}.graph{height:295px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard .findingscard{order:1}.dashboard .activitycard{order:2}}
 @media(max-width:690px){.mobile{display:inline-flex!important}.sidebar{transform:translateX(-100%);width:218px;transition:transform .2s}.sidebar.open{transform:translateX(0)}.mobilecover.on{display:block;position:fixed;inset:0;background:#14243d66;z-index:3;border:0}.shell{margin:0}.topbar{height:50px;padding:0 14px}.crumb{gap:6px}.crumb>.icon,.crumb .crumbproject,.topright .sample{display:none}.content{padding-top:21px!important}.pagehead .actions{gap:6px}.metrics{gap:8px}.graphinner{min-width:350px}.cardhead{gap:6px}.topright{gap:7px}.fullgraph .graph{height:320px}.form input,.form textarea{max-width:100%}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+.reviewtabs{flex-wrap:wrap;margin-bottom:16px;gap:8px}
+.reviewtabs .tab{padding:8px 12px;text-decoration:none}
+.compared td{vertical-align:top;overflow-wrap:anywhere}
+.compared code{white-space:pre-wrap}
