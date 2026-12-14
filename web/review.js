@@ -119,16 +119,63 @@ function targetChoices(unit,previous,resourceId) {
   const resources = S.baseline.data.resources.filter(r => r.unit === unit);
   const priorResource = previous && resources.find(r => r.binding.toLowerCase() === previous.binding.toLowerCase());
   const selected = priorResource?.id || resourceId || (previous ? "" : resources[0]?.id || "");
-  return `<label>Architecture component<select id="targetComponent">${options([...resources.map(r=>[r.id,r.name]),["","New component outside blueprint"]],selected)}</select></label><div class="form" id="componentSettings">${targetForm(selected, previous)}</div>`;
+  return proposalCanvas(resources,selected,previous);
 }
 
-function targetForm(id,previous) {
-  const r = S.view.resources.find(r=>r.id===id && r.unit);
-  const operation = previous?.operation || (r?.observed ? "Update" : "Create");
-  const binding = r ? hidden("binding",r.binding) : field("Azure resource ID","binding",previous?.binding);
-  return `<label>Change type<select name="operation">${options([["Create","Create"],["Update","Update"]],operation)}</select></label>` +
-    (r ? "" : field("Component name","componentName",previous?.name)+field("Inventory scope","componentScope",previous?.scope)) + binding +
-    `<label>Proposed settings (JSON)<textarea required name="settings" aria-label="Proposed settings (JSON)" spellcheck="false">${json(previous?.properties || r?.expected || {})}</textarea></label>`;
+function proposalCanvas(resources,id,previous) {
+  const chosen = resources.find(r=>r.id===id);
+  const tiles = resources.map(r=>`<button type="button" class="proposal-resource ${r.id===id?"selected":""}" draggable="true" data-proposal-resource="${esc(r.id)}" aria-pressed="${r.id===id}"><span class="proposal-resource-icon">${ic(rIcon(r))}</span><span><strong>${esc(r.name)}</strong><small>${esc(r.type)}</small></span><span class="proposal-drag" aria-hidden="true">↕</span></button>`).join("");
+  return `<div class="proposal-builder"><aside class="proposal-palette"><div class="proposal-section-title">Resources in this unit</div><p class="hint">Drag a resource to the canvas or click to add it.</p>${tiles||empty("This unit has no resources.")}</aside><section class="proposal-stage"><div class="proposal-section-title">Proposal canvas</div><div id="proposalCanvas" class="proposal-canvas ${chosen?"has-item":""}" data-resource-id="${esc(chosen?.id||"")}" tabindex="0" aria-label="Proposal canvas">${chosen?proposalCard(chosen,previous):`<div class="proposal-dropzone">${ic("plus")}<strong>Drop a resource here</strong><span>Choose a resource from the left to place it on the canvas.</span></div>`}</div><p class="hint proposal-canvas-help">One resource per proposal step · You can replace it by dragging another resource here.</p></section></div>`;
+}
+
+function proposalCard(resource,previous) {
+  const current = S.view.resources.find(r=>r.id===resource.id);
+  const operation = previous?.operation || (current?.observed ? "Update" : "Create");
+  const settings=previous?.properties || resource.expected || {};
+  return `<div class="proposal-card" data-resource-id="${esc(resource.id)}"><div class="proposal-card-head"><span class="proposal-resource-icon">${ic(rIcon(resource))}</span><div><strong>${esc(resource.name)}</strong><small>${esc(resource.type)} · ${esc(resource.scope)}</small></div><button type="button" class="iconbtn proposal-remove" data-proposal-remove aria-label="Remove resource from canvas">${ic("close")}</button></div><div class="proposal-card-body"><label>Change type<select name="operation">${options([["Create","Create"],["Update","Update"]],operation)}</select></label>${propertyFields(settings)}<textarea class="visually-hidden" name="settings" aria-label="Proposed settings (JSON)" data-default-settings="${esc(JSON.stringify(settings))}">${json(settings)}</textarea></div></div>`;
+}
+
+function propertyFields(properties) {
+  const rows=Object.entries(properties||{});
+  if(!rows.length)return `<p class="hint">This resource has no configurable properties in the baseline.</p>`;
+  return `<div class="property-fields"><div class="proposal-section-title">Resource settings</div>${rows.map(([path,value])=>propertyField(path,value)).join("")}</div>`;
+}
+
+function propertyField(path,value) {
+  const label=path.split(".").pop().replace(/([a-z])([A-Z])/g,"$1 $2").replace(/^./,x=>x.toUpperCase());
+  if(typeof value === "boolean")return `<label>${esc(label)}<select data-property="${esc(path)}" data-kind="boolean"><option value="true" ${value?"selected":""}>Enabled</option><option value="false" ${!value?"selected":""}>Disabled</option></select></label>`;
+  if(typeof value === "number")return `<label>${esc(label)}<input type="number" data-property="${esc(path)}" data-kind="number" value="${esc(value)}"></label>`;
+  if(Array.isArray(value))return `<label>${esc(label)}<input data-property="${esc(path)}" data-kind="array" value="${esc(value.join(", "))}" placeholder="Separate values with commas"></label>`;
+  return `<label>${esc(label)}<input data-property="${esc(path)}" data-kind="string" value="${esc(value)}"></label>`;
+}
+
+function visualProperties(card) {
+  const result={};
+  card.querySelectorAll("[data-property]").forEach(input=>{
+    let value=input.value;
+    if(input.dataset.kind==="boolean")value=value==="true";
+    else if(input.dataset.kind==="number")value=Number(value);
+    else if(input.dataset.kind==="array")value=value.split(",").map(v=>v.trim()).filter(Boolean);
+    result[input.dataset.property]=value;
+  });
+  return result;
+}
+
+function selectedVisualComponent(form) {
+  const canvas=$("#proposalCanvas",form);
+  if(!canvas)return null;
+  const card=$(".proposal-card",canvas);
+  if(!card)return null;
+  const resource=S.baseline.data.resources.find(r=>r.id===card.dataset.resourceId);
+  if(!resource)return null;
+  return {name:resource.name,scope:resource.scope,binding:resource.binding,operation:$("[name=operation]",card).value,properties:visualProperties(card)};
+}
+
+function selectProposalResource(id) {
+  const canvas=$("#proposalCanvas",D), unit=$("[name=unit]",D)?.value, resource=S.baseline.data.resources.find(r=>r.id===id && r.unit===unit);
+  if(!canvas||!resource)return;
+  canvas.dataset.resourceId=resource.id;canvas.classList.add("has-item");canvas.innerHTML=proposalCard(resource,null);
+  D.querySelectorAll("[data-proposal-resource]").forEach(tile=>{const selected=tile.dataset.proposalResource===id;tile.classList.toggle("selected",selected);tile.setAttribute("aria-pressed",String(selected))});
 }
 
 function comparisonTable(p) {
