@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import timedelta
 from .domain import instant
 from .icons import icon_for
+from .design import proposal_components
 
 
 def arm_kind(binding):
@@ -27,18 +28,28 @@ def rollout(state, base, snapshot, compared, units, at):
     for p in state["proposals"]:
         if p["version"] != base["id"]:
             continue
-        c = p.get("component")
-        if not c:
+        components = proposal_components(p)
+        if not components and "components" not in p:
             for key, row in rows.items():
                 if row["unit"] == p["unit"]:
                     history[key].append(p)
             continue
-        key = (c["scope"],c["binding"].lower())
-        if p["status"] != "Rejected" and (key not in rows or not rows[key]["planned"]):
-            rows[key] = dict(id="proposal:"+str(p["id"]), name=c["name"], binding=c["binding"], scope=c["scope"],
-                             type=arm_kind(c["binding"]), unit=p["unit"], planned=True, expected=c["properties"],
-                             status="Proposed addition", checks=[])
-        history[key].append(p)
+        for c in components:
+            key = (c["scope"],c["binding"].lower())
+            if p["status"] != "Rejected" and (key not in rows or not rows[key]["planned"]):
+                ident = rows.get(key, {}).get("id") or "proposal:" + str(p["id"])
+                if "id" in c and key not in rows:
+                    ident += ":" + c["id"]
+                rows[key] = dict(id=ident, name=c["name"], binding=c["binding"], scope=c["scope"],
+                                 type=c.get("type",arm_kind(c["binding"])), unit=c.get("unit",p["unit"]), planned=True,
+                                 expected=c["properties"], status="Proposed addition", checks=[],
+                                 proposedParent=c.get("parentBinding"))
+            history[key].append({**p,"component":c})
+    by_binding = {r["binding"].lower(): r for r in rows.values()}
+    for r in rows.values():
+        parent = by_binding.get((r.pop("proposedParent", None) or "").lower())
+        if parent:
+            r["parent"] = parent["id"]
     for key, r in rows.items():
         obs = observed.get(key)
         work = history[key]
@@ -62,10 +73,20 @@ def rollout(state, base, snapshot, compared, units, at):
         verified = bool(r["status"]=="Aligned" and obs and fresh and scope!="unreadable")
         if last_job:
             required = last_job.get("component",{}).get("properties",{})
+            if "components" in last_job:
+                required = {**r["expected"], **required}
+                verified = bool(obs and fresh and scope!="unreadable")
             verified = verified and instant(when)>instant(last_job["deployedAt"]) and all(k in actual and actual[k]==v for k,v in required.items())
+            if last_job.get("component", {}).get("operation") == "Delete":
+                covered = (r["binding"].lower() in [b.lower() for b in inventory.get("readBindings", [])]
+                           or r["scope"] in design.get("managedScopes", []))
+                verified = bool(not obs and fresh and scope == "complete" and covered
+                                and instant(when) > instant(last_job["deployedAt"]))
         job = active.get("jobState")
         workflow = active.get("status")
         if workflow in ("Approved","Pending validation","Proposed"):
+            if active.get("component", {}).get("operation") == "Delete":
+                verified = False
             proposed=active.get("component",{}).get("properties",{})
             if any(k not in actual or actual[k]!=v for k,v in proposed.items()) or job in ("Deploying","Failed"):
                 verified=False
@@ -92,7 +113,8 @@ def rollout(state, base, snapshot, compared, units, at):
                  environment=unit.get("environment",design["environment"]), subscription=subscription,
                  team=unit.get("team","Unassigned"), owner=unit.get("owner","Unassigned"), updated=max(times,key=instant),
                  proposals=[p["id"] for p in work], activeStep=active.get("id"), prerequisites=unit.get("dependsOn",[]),
-                 reviewTeam=unit.get("reviewTeam",unit.get("team","Unassigned")), blocker=unit.get("blocker",""))
+                 reviewTeam=active.get("component",{}).get("team",unit.get("reviewTeam",unit.get("team","Unassigned"))),
+                 blocker=unit.get("blocker",""))
     members=defaultdict(list)
     for r in rows.values():
         members[r["unit"]].append(r)

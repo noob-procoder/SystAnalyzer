@@ -17,8 +17,9 @@ import zipfile
 from urllib.parse import urlsplit, parse_qs
 
 from tracker.azure import collect, collection_design
+from tracker.design import CATALOG, REVIEW_TEAMS
 from tracker.domain import Problem, evaluate, instant, now, project, require
-from tracker.sample import PEOPLE, initial
+from tracker.sample import DEMO_REVIEWERS, PEOPLE, initial
 from tracker.icons import PACK as ICON_PACK, ICONS
 from tracker.workflow import change
 
@@ -28,6 +29,8 @@ ASSETS = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/mark.svg": ("mark.svg", "image/svg+xml")}
 ASSETS["/operations.js"]=("operations.js","text/javascript")
 ASSETS["/operations.css"]=("operations.css","text/css")
+ASSETS["/design.js"]=("design.js","text/javascript")
+ASSETS["/design.css"]=("design.css","text/css")
 
 
 def db(path):
@@ -68,14 +71,16 @@ def scheduled_collection(path, minutes, stop):
                 baseline = before["versions"][-1]
                 if not baseline["data"]["resources"]:
                     continue
+                design = collection_design(before)
                 try:
-                    snapshot = collect(collection_design(before))
+                    snapshot = collect(design)
                     error = None
                 except (Problem, OSError) as exc:
                     snapshot, error = None, str(exc)
                 con.execute("BEGIN IMMEDIATE")
                 state = load(con)
-                if state["versions"][-1]["id"] != baseline["id"] or state["snapshots"][-1]["id"] != before["snapshots"][-1]["id"]:
+                if (state["versions"][-1]["id"] != baseline["id"] or state["snapshots"][-1]["id"] != before["snapshots"][-1]["id"]
+                        or collection_design(state) != design):
                     continue
                 if error:
                     state["events"].append(dict(id=len(state["events"])+1, time=now().isoformat(), actor="Azure collector",
@@ -175,8 +180,11 @@ class Handler(BaseHTTPRequestHandler):
                 cmd = "inventory"
             con.execute("BEGIN IMMEDIATE")
             s = load(con)
+            if self.server.demo:
+                s.setdefault("reviewers", DEMO_REVIEWERS.copy())
             require(body.get("rev") == s["rev"], "The workspace changed. Close this dialog, refresh and review the latest revision.", 409)
-            change(s, cmd, body, actor, role)
+            people = PEOPLE if self.server.demo else dict(con.execute("SELECT name,role FROM users"))
+            change(s, cmd, body, actor, role, people)
             con.execute("UPDATE workspace SET data=? WHERE id=1", (json.dumps(s, allow_nan=False),))
             con.commit()
             return self.reply(200, {"revision":s["rev"]})
@@ -188,7 +196,8 @@ class Handler(BaseHTTPRequestHandler):
                 view=project(s), baseline=s["versions"][-1], inventory=s["snapshots"][-1], draft=s["draft"],
                 versions=[{k:v for k,v in item.items() if k!="data"} for item in s["versions"]],
                 snapshots=[dict(id=i["id"], source=i["data"]["source"], observedAt=i["data"]["observedAt"]) for i in s["snapshots"]],
-                proposals=s["proposals"], events=s["events"]))
+                proposals=s["proposals"], events=s["events"], catalog=CATALOG, reviewTeams=REVIEW_TEAMS,
+                reviewers=s.get("reviewers", DEMO_REVIEWERS if self.server.demo else {})))
         if path == "/api/history":
             q = parse_qs(parsed.query)
             version, snapshot = (int(q.get(key, ["-1"])[0]) for key in ("version","snapshot"))

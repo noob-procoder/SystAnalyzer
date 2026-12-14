@@ -2,7 +2,9 @@ from copy import deepcopy
 from datetime import timedelta
 from .domain import now
 
-PEOPLE = {"Maya Chen": "Engineer", "Alex Morgan": "Validator", "Jordan Lee": "Project manager", "Sam Patel": "Viewer"}
+PEOPLE = {"Maya Chen": "Engineer", "Alex Morgan": "Validator", "Jordan Lee": "Project manager", "Sam Patel": "Viewer",
+          "Priya Rao": "Validator", "Elena Ruiz": "Validator"}
+DEMO_REVIEWERS = {"Cloud Networking": "Alex Morgan", "Cloud Infrastructure": "Priya Rao", "Cloud Security": "Elena Ruiz"}
 
 
 def initial():

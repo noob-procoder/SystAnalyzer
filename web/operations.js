@@ -103,7 +103,7 @@ function atlasNode(r, mode, header, change){
 }
 function architecture(rows, context){
   const mode=context?.mode||canvasMode, changes=context?.changes;
-  const displayed=rows.filter(r=>changes?r.observed||changes.has(r.id):mode==="Planned"?r.planned:mode==="Deployed"?r.observed:true);
+  const displayed=rows.filter(r=>changes?r.observed||changes.has(r.id)||context.referenceBindings?.has(r.binding.toLowerCase()):mode==="Planned"?r.planned:mode==="Deployed"?r.observed:true);
   const available=new Set(displayed.map(r=>r.id));
   const observations=new Map(S.inventory.data.resources.map(r=>[keyOf(r),r]));
   const layout=networkDiagram(S.view.rollout,observations,mode,changes);
@@ -150,10 +150,12 @@ function architecture(rows, context){
     </div></section>`;
   }
   const controls=context?"":`<div class="tabset" aria-label="Canvas mode">${["Planned","Deployed","Compare"].map(m=>`<button class="tab ${mode===m?"selected":""}" aria-pressed="${mode===m}" data-do="canvasmode" data-id="${m}">${m}</button>`).join("")}</div>`;
+  const source=context?.editorContext || (mode==="Planned"?"desired":"compare");
+  const expand=mode!=="Deployed" && canEdit()?button("Expand canvas","expandcanvas:"+source,"expand"):"";
   const legend=changes?`<div class="rollout-legend" aria-label="Diagram layers">${[["existing","Existing in Azure"],["addition",context.additions],["update",context.updates]].map(([id,label])=>`<button type="button" data-map-layer="${id}" aria-pressed="false" class="tab"><i></i>${esc(label)}</button>`).join("")}</div>`:"";
   const sheet=[...diagramGroups(displayed,r=>r.subscription)].map(subscription).join("");
   const hint=changes?"Hover or focus a resource or a layer to see it in the diagram.":"";
-  return `<section class="card architecture${changes?" rollout-diagram":""}" data-mode="${mode}">${head(context?.title||"Architecture canvas",esc(context?.subtitle||discoveryText()),controls)}${legend}<div class="canvas-scroll">${displayed.length?`<div class="blueprint-sheet">${sheet}<svg class="wires" aria-hidden="true"></svg></div>`:empty("No resources match this view and filter selection.")}</div>${changes?`<p class="diagram-hint" aria-live="polite" data-default="${hint}">${hint}</p>`:""}<div class="cardfoot"><span>${displayed.length} resources</span><span class="line-key">${mode!=="Deployed"?"┄ Planned relationship  ":""}${mode!=="Planned"?"━ Observed relationship":""}</span></div></section>`;
+  return `<section class="card architecture${changes?" rollout-diagram":""}" data-mode="${mode}">${head(context?.title||"Architecture canvas",esc(context?.subtitle||discoveryText()),`<div class="actions">${controls}${expand}</div>`)}${legend}<div class="canvas-scroll">${displayed.length?`<div class="blueprint-sheet">${sheet}<svg class="wires" aria-hidden="true"></svg></div>`:empty("No resources match this view and filter selection.")}</div>${changes?`<p class="diagram-hint" aria-live="polite" data-default="${hint}">${hint}</p>`:""}<div class="cardfoot"><span>${displayed.length} resources</span><span class="line-key">${mode!=="Deployed"?"┄ Planned relationship  ":""}${mode!=="Planned"?"━ Observed relationship":""}</span></div></section>`;
 }
 function wireDiagram(){
   const sheet=$(".blueprint-sheet");
@@ -169,16 +171,16 @@ function wireDiagram(){
   function draw(){
     const box=sheet.getBoundingClientRect(),svg=$(".wires",sheet);
     const drawn=new Set(),labels=[];
-    function edge(from,to,planned){
+    function edge(from,to,planned,proposedLabel=""){
       const source=record(from),target=record(to),aNode=nodes.get(from),bNode=nodes.get(to);
       if(!aNode||!bNode||from===to)return "";
       // A child inside its parent frame already has a visible containment relationship.
-      if(areas.get(from)?.contains(bNode)||areas.get(to)?.contains(aNode))return "";
+      if(!proposedLabel && (areas.get(from)?.contains(bNode)||areas.get(to)?.contains(aNode)))return "";
       const peering=layout.isVnet(source)&&layout.isVnet(target);
       const observed=observations.get(keyOf(target));
       const integration=layout.isSubnet(source)&&layout.kind(target)==="sites";
-      const label=peering?"VNet peering":integration?"VNet integration":(planned?target.relationship:observed?.relationship)||"";
-      const key=JSON.stringify([...(peering?[from,to].sort():[from,to]),planned]);
+      const label=proposedLabel||(peering?"VNet peering":integration?"VNet integration":(planned?target.relationship:observed?.relationship)||"");
+      const key=JSON.stringify([...(peering&&!proposedLabel?[from,to].sort():[from,to]),planned,proposedLabel]);
       if(drawn.has(key))return "";
       drawn.add(key);
       const a=(areas.get(from)||aNode).getBoundingClientRect(), b=(areas.get(to)||bNode).getBoundingClientRect();
@@ -223,7 +225,10 @@ function wireDiagram(){
       if(mode!=="Planned")for(const id of deployed)edges+=edge(id,r.id,false);
       return edges;
     }).join("");
-    svg.innerHTML=`<defs><marker id="planned-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path fill="#718397" d="m0 0 8 4-8 4Z"/></marker><marker id="observed-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path fill="#17779e" d="m0 0 8 4-8 4Z"/></marker></defs>${paths}${labels.join("")}`;
+    const proposedPaths=changes?reviewArchitectureLinks.map(link=>
+      edge(bindings.get(link.source.toLowerCase())?.id,bindings.get(link.target.toLowerCase())?.id,true,link.label)
+    ).join(""):"";
+    svg.innerHTML=`<defs><marker id="planned-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path fill="#718397" d="m0 0 8 4-8 4Z"/></marker><marker id="observed-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path fill="#17779e" d="m0 0 8 4-8 4Z"/></marker></defs>${paths}${proposedPaths}${labels.join("")}`;
     if(changes)highlightReviewDiagram(panel);
   }
   window.graphObserver=new ResizeObserver(draw);window.graphObserver.observe(sheet);draw();
@@ -243,8 +248,14 @@ function queues(){
   const team=selectedTeam||teams[0],owned=all.filter(r=>r.team===team);
   const nav=`<nav class="reviewtabs tabset">${teams.map(t=>`<button class="tab ${t===team?"selected":""}" data-do="team" data-id="${esc(t)}">${esc(t)}</button>`).join("")}</nav>`;
   const blocked=all.flatMap(r=>r.waitingOn.map(id=>({r,dep:record(id)}))).filter(x=>x.dep?.team===team);
-  const reviews=pending().filter(p=>all.some(r=>r.reviewTeam===team&&r.proposals.includes(p.id)));
-  return nav+`<section class="card">${head(esc(team),"Assigned resources and next actions")}${trackingTable(owned)}</section><section class="card space">${head("Pending reviews",`${reviews.length} submitted changes`)}${proposalsTable(reviews)}</section><section class="card space">${head("Teams waiting on this queue")}${blocked.map(({r,dep})=>`<div class="dependency">${resourceLink(r)} <span>(${esc(r.team)}) is waiting for</span> ${resourceLink(dep)} · ${tag(dep.stage)}</div>`).join("")||empty("No dependent resources are waiting on this team.")}</section>`;
+  const reviews=pending().filter(p=>p.reviews?p.reviews[team]?.status==="Pending validation":all.some(r=>r.reviewTeam===team&&r.proposals.includes(p.id)));
+  const contributing=pending().filter(p=>p.reviews?.[team]);
+  const assignment=S.reviewTeams.includes(team)?`Assigned validator · ${esc(S.reviewers[team] || "Unassigned")}`:"";
+  const manage=S.role==="Project manager"?button("Assign team reviewers","reviewers","user"):"";
+  return nav+`<section class="card">${head(esc(team),"Assigned resources and next actions",manage)}${trackingTable(owned)}</section>
+    <section class="card space">${head("Pending reviews",assignment)}${proposalsTable(reviews)}</section>
+    <section class="card space">${head("Submitted architecture changes")}${proposalsTable(contributing)}</section>
+    <section class="card space">${head("Teams waiting on this queue")}${blocked.map(({r,dep})=>`<div class="dependency">${resourceLink(r)} <span>(${esc(r.team)}) is waiting for</span> ${resourceLink(dep)} · ${tag(dep.stage)}</div>`).join("")||empty("No dependent resources are waiting on this team.")}</section>`;
 }
 function inspectResource(id){
   const r=record(id);if(!r)return;const a=actionFor(r), p=S.proposals.find(p=>p.id===r.activeStep);

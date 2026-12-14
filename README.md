@@ -20,15 +20,17 @@ Use **Planned**, **Deployed**, and **Compare** to switch topology layers. The di
 
 The unit schema accepts optional `deployment`, `environment`, `team`, and `reviewTeam` labels. Blueprint resources accept `boundary`, `segment`, `relationship`, and an optional official Azure `iconId`. Imported inventory can carry its own boundary and segment labels. The deployed layer uses the inventory's recorded relationships. The canvas serves the unmodified Microsoft SVGs locally from the official V25 archive. Unmapped types use Microsoft's All Resources icon. [Microsoft Azure architecture icons and usage terms](https://learn.microsoft.com/en-us/azure/architecture/icons/)
 
-1. Select **Route table** on the overview map. Inspect the desired and observed properties, then select **Propose change**. Enter the planned change and supporting evidence. An optional attachment is retained with its content digest.
-2. In **Next-step planner**, open the saved proposal and **Submit for validation**. Switch to validator Alex Morgan, open **Approval queue**, inspect the submission evidence, and record a decision and rationale. A rejected proposal can be revised and resubmitted.
+1. Select **Route table** on the overview map and choose **Propose change**. Edit its settings on the proposal canvas, add evidence and an optional attachment, then select **Submit for approval**.
+2. Switch to validator Alex Morgan and open **Architecture review → Pending approval**. Open the submission and record a Networking decision with a rationale. A rejected proposal can be revised and resubmitted.
 3. Switch to Maya, open the approved step, enter its external pipeline run reference, and record deployment.
 4. Use **Sync inventory → Import inventory JSON** to import a fresh, independently obtained export. To exercise the sample case, copy the sample snapshot in the editor, set the route's `properties.disableBgpRoutePropagation` to `true` and set `observedAt` to the current UTC timestamp after the deployment. Label the source as a simulated export.
 5. Open **Deployment units**. Traffic routing verifies when its current-baseline deployment has a newer observation and every managed check passes. A subsequent mismatching export reopens drift. Open **Submission evidence** or **Decision evidence** on the proposal to inspect the original comparison.
 
 ## Use your own landing zone
 
-In **Architecture review**, **Existing architecture** draws the latest observed topology. **Desired architecture** draws the published JSON blueprint. **Engineer proposals** overlays submitted changes on observed resources. Open a proposal to compare desired, observed and proposed settings before recording a decision.
+**Existing architecture** is the read-only view of the latest observed topology. From **Desired architecture**, **Pending approval**, or **Deployment preview**, select **Expand canvas** to open the visual editor. Drag resources from the palette, select them to edit settings, and use **Connect** to choose two endpoints and name the relationship. Submit the canvas to add its changes to the pending architecture.
+
+In **Team queues → Assign team reviewers**, a Project manager assigns validator accounts to Cloud Infrastructure, Cloud Networking, and Cloud Security. A submission routes changes by resource type or the blueprint unit's configured review team. Connections go to Networking. Every affected team must approve before the submission enters deployment preview.
 
 **Deployment preview** overlays approved additions and updates on the existing topology. Hover or focus a node, legend item, or matching row to highlight the relevant resources. Stale or incomplete inventory displays **Awaiting evidence** in the rollout list. Approvals without a structured target display **Component unspecified** there.
 

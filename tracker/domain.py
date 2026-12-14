@@ -205,7 +205,8 @@ def project(state, at=None):
     units = []
     for unit in base["data"]["units"]:
         members = [r for r in resources if r["unit"] == unit["id"]]
-        claims = [p for p in state["proposals"] if p["unit"] == unit["id"] and p["version"] == base["id"] and p.get("deployedAt")]
+        claims = [p for p in state["proposals"] if p["version"] == base["id"] and p.get("deployedAt")
+                  and (p["unit"] == unit["id"] or any(c["unit"] == unit["id"] for c in p.get("components", [])))]
         deployed = max((p["deployedAt"] for p in claims), default=None)
         aligned = sum(r["status"] == "Aligned" for r in members)
         units.append({**unit, "aligned":aligned, "total":len(members),
@@ -242,10 +243,12 @@ def creation_queue(state, base, latest, at):
         if snapshot["id"] not in index:
             index[snapshot["id"]] = {(r["scope"], r["binding"].lower()) for r in snapshot["data"]["resources"]}
         return (scope, key) in index[snapshot["id"]]
-    for p in state["proposals"]:
+    from .design import proposal_components
+    proposals = ((p, c) for p in state["proposals"] for c in
+                 (proposal_components(p) or ([] if "components" in p else [None])))
+    for p, target in proposals:
         if p["version"] != base["id"] or p["status"] not in ("Approved", "Deployed"):
             continue
-        target = p.get("component")
         if not target:
             if p["status"] == "Approved":
                 rows.append(dict(proposal=p["id"], evidence="Component unspecified"))
@@ -274,5 +277,5 @@ def creation_queue(state, base, latest, at):
         after_claim = not p.get("deployedAt") or observed >= instant(p["deployedAt"])
         absent = fresh and coverage == "complete" and covers_binding and after_claim
         evidence = "Absent at last sync" if absent else "Awaiting evidence"
-        rows.append(dict(proposal=p["id"], evidence=evidence))
+        rows.append(dict(proposal=p["id"], evidence=evidence, **({"component": target["id"]} if "id" in target else {})))
     return rows

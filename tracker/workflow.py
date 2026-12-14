@@ -2,6 +2,7 @@ from base64 import b64decode
 from hashlib import sha256
 from pathlib import PurePath
 from .domain import blueprint, inventory, instant, now, project, require, string
+from .design import REVIEW_TEAMS, design_changes, proposal_components
 
 
 def proposed_component(value, design, unit):
@@ -21,7 +22,7 @@ def proposed_component(value, design, unit):
     return dict(name=name, scope=scope, binding=binding, operation=operation, properties=properties)
 
 
-def change(s, cmd, body, actor, role):
+def change(s, cmd, body, actor, role, people=None):
     t = now().isoformat()
     base = s["versions"][-1]
     snap = s["snapshots"][-1]
@@ -33,6 +34,12 @@ def change(s, cmd, body, actor, role):
         unit = next((u for u in base["data"]["units"] if u["id"] == key), None)
         require(unit, "Select a unit in the current baseline.")
         return unit
+    def ready_for_batch(proposal):
+        units = {proposal["unit"], *(c["unit"] for c in proposal["components"])}
+        others = {**s, "proposals": [p for p in s["proposals"] if p is not proposal]}
+        require(all(not u["blocker"] and not (set(u["waiting"]) - units)
+                    for u in project(others)["units"] if u["id"] in units),
+                "Resolve blocking prerequisites for the affected deployment units first.", 409)
     if cmd == "draft":
         permit("Engineer", "Validator")
         data = blueprint(body.get("data"))
@@ -53,6 +60,14 @@ def change(s, cmd, body, actor, role):
         require(instant(data["observedAt"]) > instant(snap["data"]["observedAt"]), "Use an observation newer than the current snapshot.", 409)
         s["snapshots"].append(dict(id=snap["id"]+1, data=data))
         note("Inventory synced", f"{data['source']} · {len(data['resources'])} resources", snapshot=snap["id"]+1, version=base["id"])
+    elif cmd == "reviewers":
+        permit("Project manager")
+        assignments = body.get("assignments")
+        require(isinstance(assignments, dict) and set(assignments) == set(REVIEW_TEAMS), "Choose a reviewer for each team.")
+        require(all(isinstance(name, str) and (not name or (people or {}).get(name) == "Validator")
+                    for name in assignments.values()), "Choose registered validator accounts.")
+        s["reviewers"] = {team: name for team, name in assignments.items() if name}
+        note("Team reviewers updated", ", ".join(f"{team} · {name or 'Unassigned'}" for team, name in assignments.items()))
     elif cmd == "propose":
         permit("Engineer", "Validator")
         unit = unit_for(body.get("unit"))
@@ -75,12 +90,23 @@ def change(s, cmd, body, actor, role):
                  status="Proposed", version=base["id"], snapshot=snap["id"], author=actor, created=t)
         if "component" in body:
             p["component"] = proposed_component(body["component"], base["data"], unit["id"])
+        if "components" in body:
+            require("component" not in body, "Send one proposal format.")
+            components, links = design_changes(body, s, unit)
+            active_bindings = {c["binding"].lower() for q in s["proposals"]
+                               if q["version"] == base["id"] and q["status"] in ("Pending validation", "Approved")
+                               for c in proposal_components(q)}
+            require(not active_bindings.intersection(c["binding"].lower() for c in components),
+                    "A resource already has a submitted or approved change. Open that change before proposing another.", 409)
+            teams = {item["team"] for item in components + links}
+            p.update(components=components, links=links, reviews={team: {"status": "Pending validation"}
+                     for team in REVIEW_TEAMS if team in teams}, status="Pending validation", submittedAt=t)
         if body.get("revises"):
             old = next((p for p in s["proposals"] if p["id"] == body["revises"]), None)
             require(old and old["status"] == "Rejected" and old["unit"] == unit["id"], "Only a rejected step for this unit can be revised.")
             p["revises"] = old["id"]
         s["proposals"].append(p)
-        note("Step proposed", title, proposal=p["id"])
+        note("Proposal submitted" if "components" in p else "Step proposed", title, proposal=p["id"], version=base["id"], snapshot=snap["id"])
     elif cmd in ("submit", "decide", "deploy", "job"):
         p = next((p for p in s["proposals"] if p["id"] == body.get("id")), None)
         require(p, "Step not found.", 404)
@@ -96,11 +122,27 @@ def change(s, cmd, body, actor, role):
             require(p["status"] == "Pending validation", "This step has already left the review queue.", 409)
             decision = body.get("decision")
             require(decision in ("Approved", "Rejected"), "Select an approval decision.")
+            rationale = string(body.get("rationale"), "review rationale", 2000)
+            if "reviews" in p:
+                team = body.get("team")
+                require(isinstance(team, str) and team in p["reviews"], "Choose a review team for this proposal.")
+                require(s.get("reviewers", {}).get(team) == actor, "Only the assigned team validator can decide this review.", 403)
+                review = p["reviews"][team]
+                require(review["status"] == "Pending validation", "This team has already recorded a decision.", 409)
+                last = all(item["status"] == "Approved" for key, item in p["reviews"].items() if key != team)
+                if decision == "Approved" and last:
+                    ready_for_batch(p)
+                review.update(status=decision, reviewer=actor, rationale=rationale, decisionAt=t, decisionSnapshot=snap["id"])
+                if decision == "Rejected" or last:
+                    p.update(status=decision, reviewer=actor, rationale=rationale, decisionAt=t, decisionSnapshot=snap["id"])
+                note(f"{team} · {decision}", p["title"], proposal=p["id"], version=p["version"], snapshot=snap["id"])
+                s["rev"] += 1
+                return
             if decision == "Approved":
                 unit = next(u for u in project(s)["units"] if u["id"] == p["unit"])
                 require(not unit["waiting"] and not unit["blocker"], "Resolve this unit's blocking prerequisites first.", 409)
                 require(not any(q["unit"] == p["unit"] and q["version"] == p["version"] and q["status"] == "Approved" for q in s["proposals"]), "Another approved rollout is open for this unit.", 409)
-            p.update(status=decision, reviewer=actor, rationale=string(body.get("rationale"), "review rationale", 2000),
+            p.update(status=decision, reviewer=actor, rationale=rationale,
                      decisionAt=t, decisionSnapshot=snap["id"])
             action = "Step " + decision.lower()
         elif cmd == "job":
@@ -110,8 +152,11 @@ def change(s, cmd, body, actor, role):
             require(stage in ("Deploying","Failed"), "Choose a job outcome.")
             require(stage!=p.get("jobState"), "This job already has that state.",409)
             if stage=="Deploying":
-                unit=next(u for u in project(s)["units"] if u["id"]==p["unit"])
-                require(not unit["waiting"] and not unit["blocker"],"Resolve the current blockers before starting a job.",409)
+                if "components" in p:
+                    ready_for_batch(p)
+                else:
+                    unit=next(u for u in project(s)["units"] if u["id"]==p["unit"])
+                    require(not unit["waiting"] and not unit["blocker"],"Resolve the current blockers before starting a job.",409)
             p.update(jobState=stage,jobAt=t,delivery=string(body.get("delivery"),"job reference",500))
             action="Job started" if stage=="Deploying" else "Job failed"
         else:

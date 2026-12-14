@@ -4,18 +4,19 @@ import re
 import shutil
 import subprocess
 from .domain import require, now
+from .design import proposal_components, resource_kind
 
 
 def collection_design(state):
     design=state["versions"][-1]
     resources={r["binding"].lower():dict(r,expected=dict(r["expected"])) for r in design["data"]["resources"]}
     for p in state["proposals"]:
-        c=p.get("component")
-        if not c or p["version"]!=design["id"] or p["status"] not in ("Approved","Deployed"):
+        if p["version"]!=design["id"] or p["status"] not in ("Approved","Deployed"):
             continue
-        r=resources.setdefault(c["binding"].lower(),dict(binding=c["binding"],scope=c["scope"],type="Resource",expected={}))
-        for key,value in c["properties"].items():
-            r["expected"].setdefault(key,value)
+        for c in proposal_components(p):
+            r=resources.setdefault(c["binding"].lower(),dict(binding=c["binding"],scope=c["scope"],type=c.get("type","Resource"),expected={}))
+            for key,value in c["properties"].items():
+                r["expected"].setdefault(key,value)
     return {**design["data"],"resources":list(resources.values())}
 
 
@@ -35,10 +36,13 @@ def collect(design):
         if scope in design.get("managedScopes",[]) and len(segments)>5 and segments[3].lower()=="resourcegroups":
             groups.add((scope,segments[2],segments[4]))
         try:
-            call = subprocess.run([cli, "resource", "show", "--ids", binding, "--output", "json", "--only-show-errors"],
+            command = ["resource", "show", "--ids", binding]
+            if resource_kind(binding) == "group":
+                command = ["group", "show", "--subscription", segments[2], "--name", segments[4]]
+            call = subprocess.run([cli, *command, "--output", "json", "--only-show-errors"],
                                   capture_output=True, text=True, timeout=30, encoding="utf-8")
             if call.returncode:
-                if "(ResourceNotFound)" in call.stderr:
+                if "(ResourceNotFound)" in call.stderr or "(ResourceGroupNotFound)" in call.stderr:
                     result["readBindings"].append(binding)
                     continue
                 raise ValueError("Read failed. Check Azure sign-in and resource permissions.")

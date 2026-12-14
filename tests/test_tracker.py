@@ -248,6 +248,76 @@ class HttpWorkflowTests(unittest.TestCase):
         self.assertEqual(self.state()["events"][-1]["action"],"Scheduled sync failed")
         self.assertEqual(self.state()["inventory"]["id"],3)
 
+    def test_visual_proposal_requires_all_assigned_team_decisions(self):
+        from tracker.design import INFRA, NETWORK, SECURITY
+
+        validators = {"Network reviewer": "Validator", "Security reviewer": "Validator", "Coordinator": "Project manager"}
+        with closing(db(self.server.path)) as con, con:
+            for name, role in validators.items():
+                con.execute("INSERT INTO users VALUES(?,?,?,?)", (name, role, b"test salt", password_hash("test password", b"test salt")))
+        for name in validators:
+            with self.call("/api/session", dict(name=name, password="test password")) as response:
+                self.cookies[name] = response.headers["Set-Cookie"].split(";")[0]
+        self.act("reviewers", "Coordinator", assignments={
+            INFRA: "Reviewer B", NETWORK: "Network reviewer", SECURITY: "Security reviewer"
+        })
+
+        observed = self.state()["inventory"]["data"]
+        hub = self.state()["baseline"]["data"]["resources"][0]["binding"]
+        group = hub.split("/providers/")[0]
+        storage = group + "/providers/Microsoft.Storage/storageAccounts/atlasartifacts"
+        nsg = group + "/providers/Microsoft.Network/networkSecurityGroups/nsg-artifacts"
+        self.act("propose", unit="hub", title="Artifacts network", evidence="New application rollout.",
+                 components=[
+                     dict(id="storage", name="Artifacts", operation="Create", scope="Platform", binding=storage,
+                          properties={"location": "eastus"}, position={"x": 250, "y": 150}),
+                     dict(id="nsg", name="Artifact security", operation="Create", scope="Platform", binding=nsg,
+                          properties={"location": "eastus"}, position={"x": 550, "y": 150})
+                 ], links=[dict(source=hub, target=nsg, label="Network association")])
+        state = self.state()
+        proposal = state["proposals"][-1]
+        pid = proposal["id"]
+        self.assertEqual(set(proposal["reviews"]), {INFRA, NETWORK, SECURITY})
+        self.assertEqual(state["inventory"]["data"], observed)
+        self.assertTrue(all(not row["observed"] for row in state["view"]["rollout"] if row["binding"] in (storage, nsg)))
+        with self.assertRaises(HTTPError) as denied:
+            self.act("decide", "Reviewer B", id=pid, team=NETWORK, decision="Approved", rationale="Misrouted.")
+        self.assertEqual(denied.exception.code, 403)
+        denied.exception.close()
+        self.act("decide", "Reviewer B", id=pid, team=INFRA, decision="Approved", rationale="Storage reviewed.")
+        self.assertEqual(self.state()["proposals"][-1]["status"], "Pending validation")
+        with self.assertRaises(HTTPError) as denied:
+            self.act("deploy", id=pid, delivery="pipeline-12")
+        self.assertEqual(denied.exception.code, 409)
+        denied.exception.close()
+        self.act("decide", "Network reviewer", id=pid, team=NETWORK, decision="Approved", rationale="Connection reviewed.")
+        self.act("decide", "Security reviewer", id=pid, team=SECURITY, decision="Approved", rationale="Security group reviewed.")
+        result = self.state()
+        self.assertEqual(result["proposals"][-1]["status"], "Approved")
+        self.assertEqual({row["component"] for row in result["view"]["creation"] if row["proposal"] == pid}, {"storage", "nsg"})
+
+    def test_canvas_removal_requires_approval_and_fresh_absence(self):
+        from tracker.workflow import change
+        from tracker.design import NETWORK
+        state = initial()
+        state["reviewers"] = {NETWORK: "Alex Morgan"}
+        dns = next(r for r in state["versions"][-1]["data"]["resources"] if r["id"] == "dns")
+        change(state, "propose", dict(unit="dns", title="Remove DNS", evidence="Zone retired",
+            components=[dict(id="remove-dns", name=dns["name"], binding=dns["binding"], scope=dns["scope"],
+                             operation="Delete", properties=dns["expected"], position={"x": 100,"y": 200})],
+            links=[]), "Maya Chen", "Engineer")
+        pid = state["proposals"][-1]["id"]
+        self.assertFalse(next(r for r in project(state)["rollout"] if r["id"] == "dns")["verified"])
+        change(state,"decide",dict(id=pid, team=NETWORK, decision="Approved", rationale="Retirement reviewed"),
+               "Alex Morgan","Validator")
+        change(state,"deploy",dict(id=pid, delivery="dns-retirement"),"Maya Chen","Engineer")
+        self.assertFalse(next(r for r in project(state)["rollout"] if r["id"] == "dns")["verified"])
+        snapshot = state["snapshots"][-1]["data"]
+        data = {**snapshot,"observedAt":now().isoformat(),
+                "resources":[r for r in snapshot["resources"] if r["binding"] != dns["binding"]]}
+        change(state,"inventory",dict(data=data),"Maya Chen","Engineer")
+        self.assertTrue(next(r for r in project(state)["rollout"] if r["id"] == "dns")["verified"])
+
 
 if __name__ == "__main__":
     unittest.main()

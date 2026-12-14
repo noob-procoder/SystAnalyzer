@@ -1,0 +1,127 @@
+dialog.design-dialog { width: min(1320px, 97vw); max-height: 94vh; }
+dialog.design-expanded { width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; }
+.design-dialog .modalhead { gap: 10px; padding-block: 12px; }
+.design-dialog .modalhead h2 { margin-right: auto; }
+.design-dialog .modalhead [data-do="close"] { order: 1; }
+.design-dialog .modalbody { padding: 14px 20px 20px; }
+.design-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 16px; }
+.design-toolbar output { min-width: 42px; text-align: center; color: var(--muted); }
+.design-toolbar [aria-pressed="true"] { background: #e9f1ff; border-color: #82a9df; color: #2158a1; }
+.design-toolbar .hint { margin-left: auto; align-self: center; }
+.design-workspace {
+  display: grid;
+  grid-template-columns: minmax(160px, 205px) minmax(0, 1fr) minmax(205px, 260px);
+  height: clamp(320px, 47vh, 650px);
+  border: 1px solid #cdd9e7;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.design-expanded .design-workspace { height: clamp(350px, 65vh, 850px); }
+.design-palette, .design-inspector { overflow: auto; padding: 12px; background: #f8fafc; }
+.design-palette { border-right: 1px solid #dce5ef; }
+.design-inspector { border-left: 1px solid #dce5ef; }
+.design-palette .hint { margin: 7px 0; }
+.design-category h4 { margin: 12px 0 4px; font-size: 11px; color: var(--muted); }
+.design-palette-item {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 4px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+  cursor: grab;
+}
+.design-palette-item:hover { background: #fff; border-color: #b8cde7; }
+.design-palette-item[hidden] { display: none; }
+.design-palette-item .icon { color: #3565a4; width: 15px; height: 15px; }
+.design-palette-item .icon:last-child { margin-left: auto; }
+.design-viewport { overflow: auto; background: #f2f6fb; }
+.design-board { background: white; }
+.design-board > .architecture { border: 0; box-shadow: none; overflow: visible; }
+.design-architecture [data-design-node] { touch-action: none; cursor: grab; }
+.design-architecture [aria-pressed="true"] { outline: 2px solid #356ac0; outline-offset: 2px; }
+.design-board .azure-node.design-node {
+  position: absolute;
+  width: 102px;
+  min-height: 79px;
+  height: auto;
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+  flex-direction: column;
+  padding: 5px;
+  gap: 4px;
+}
+.design-board .azure-node.design-node:hover { background: #eef5fb; border-color: #557d9f; }
+.design-board .design-node strong, .design-board .design-node small { white-space: normal; }
+.design-board-size { position: relative; overflow: hidden; }
+.design-board {
+  position: absolute;
+  width: 1400px;
+  height: 1200px;
+  transform-origin: top left;
+  background: radial-gradient(#bfd0e4 1px, transparent 1px) 0 0 / 16px 16px, #f6faff;
+}
+.design-wires { position: absolute; width: 100%; height: 100%; pointer-events: none; }
+.design-wires > path { fill: none; stroke: #7050ad; stroke-width: 2px; }
+.design-wires marker path { fill: #7050ad; }
+.design-wires text { fill: #513985; paint-order: stroke; stroke: #f6faff; stroke-width: 4px; font-size: 12px; text-anchor: middle; }
+.design-node {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 168px;
+  height: 62px;
+  padding: 9px;
+  border: 1px solid #7b64b6;
+  border-radius: 8px;
+  color: #272043;
+  background: #f3edff;
+  text-align: left;
+  touch-action: none;
+  cursor: grab;
+  box-shadow: 0 2px 6px #27365015;
+}
+.design-node.reference { background: #fff; border-color: #b5c8dd; color: #274362; cursor: pointer; }
+.design-node[aria-pressed="true"] { outline: 2px solid #356ac0; outline-offset: 2px; }
+.design-node span { min-width: 0; }
+.design-node strong, .design-node small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.design-node strong { font-size: 12px; }
+.design-node small { color: #586681; font-size: 10px; }
+.design-inspector .design-fields { display: grid; gap: 8px; }
+.design-inspector .action { margin-top: 6px; }
+.design-inspector input, .design-inspector select, .design-palette input { min-width: 0; width: 100%; }
+.design-inspector textarea { min-height: 55px; width: 100%; }
+.design-link-item { display: grid; gap: 4px; padding-block: 7px; border-top: 1px solid #dce5ef; }
+.design-link-item .linkbtn { justify-self: start; }
+.design-details { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.design-details label:nth-child(2) { grid-row: span 2; }
+.design-dialog .form > .primary { justify-self: end; }
+.design-review-status { display: grid; gap: 9px; }
+.design-team-review { border: 1px solid var(--line); border-radius: 7px; padding: 10px; }
+.design-team-review .form { margin-top: 8px; }
+.design-team-review .pill { margin-left: 5px; }
+.submitted-layout { overflow: auto; max-height: 300px; border: 1px solid var(--line); background: #f6faff; }
+.submitted-layout svg { display: block; }
+.submitted-layout line { stroke: #7050ad; stroke-width: 2px; }
+.submitted-layout text { text-anchor: middle; font-size: 11px; fill: #513985; paint-order: stroke; stroke: #f6faff; stroke-width: 3px; }
+.submitted-layout .tile-label { text-anchor: start; stroke: none; }
+.submitted-layout rect { fill: #f3edff; stroke: #7b64b6; }
+.submitted-layout rect.reference { fill: #fff; stroke: #b5c8dd; }
+.azure-node[data-layer="removal"] { border: 1px dashed #bf514b; background: #fff0ee; }
+.azure-node[data-layer="removal"] strong { text-decoration: line-through; }
+@media (max-width: 780px) {
+  .design-workspace, .design-expanded .design-workspace { grid-template-columns: minmax(110px, 33%) minmax(0, 1fr); height: auto; }
+  .design-palette, .design-viewport { height: 310px; }
+  .design-inspector { grid-column: 1 / -1; max-height: 245px; border-left: 0; border-top: 1px solid #dce5ef; }
+  .design-details { grid-template-columns: 1fr; }
+  .design-details label:nth-child(2) { grid-row: auto; }
+  .design-dialog .modalbody { padding-inline: 10px; }
+}
+.design-board { background: white; }
